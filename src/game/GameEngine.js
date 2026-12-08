@@ -641,9 +641,9 @@ export class GameEngine {
     // Heroic angled 3/4 preview camera — centered nicely in the open space window on portrait phones!
     if (this.shipDef.id === 'noctis') {
       // Keep the nose, smoked canopy and swept outboard blades in the same shot.
-      const angle = .64 + Math.sin(this.elapsed * .32) * .12;
+      const angle = .57 + Math.sin(this.elapsed * .32) * .11;
       const radius = this.isPortrait ? Math.max(12.0, 6.4 / this.camera.aspect) : 12.6;
-      this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + 5.1, targetZ - Math.cos(angle) * radius);
+      this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + radius * .67, targetZ - Math.cos(angle) * radius);
       this.camera.lookAt(targetX, targetY, targetZ);
       this.camera.rotateX(this.isPortrait ? -.14 : -.045);
       this.camera.rotateY(Math.atan((this.isPortrait ? -.066 : .15) * this.camera.aspect));

@@ -256,7 +256,7 @@ export const SHIPS = [
       primaryName: 'Twin Cryo Pulse Cannons',
       specialName: 'Vector Gate Array',
       projectileShape: 'lance',
-      muzzle: { x: 1.19, y: .018, z: -2.88 }
+      muzzle: { x: 1.16, y: -.04, z: -3.64 }
     },
     ultimate: {
       name: 'VECTOR REVERSAL',
