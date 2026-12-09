@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  addNosNozzleParts,
+  createNosParticleWake,
+  createRadialPlumeMesh,
+  createVolumetricNosPlumeMaterial
+} from './ThrusterVFX.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -289,38 +295,12 @@ export function buildLuminaMesh() {
     rotors.push(rotor);
   }
 
-  // Crossed, tapered ribbons keep the hot core visible from above and from either flank.
-  const ribbon = new THREE.PlaneGeometry(.94, 1, 1, 18).translate(0, .5, 0).rotateX(Math.PI / 2);
-  const jetGeometry = mergeGeometries([ribbon, ribbon.clone().rotateZ(Math.PI / 2)]);
-  const nitro = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, throttle: { value: 0 } },
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false,
-    vertexShader: `
-      varying vec2 strip;
-      void main() {
-        strip = uv;
-        vec3 p = position;
-        float taper = (0.72 + 0.31 * smoothstep(0.0, 0.16, uv.y)) * (1.0 - 0.94 * pow(uv.y, 1.38));
-        p.xy *= taper;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }`,
-    fragmentShader: `
-      varying vec2 strip;
-      uniform float time, throttle;
-      void main() {
-        float along = strip.y;
-        float across = abs(strip.x * 2.0 - 1.0);
-        float flow = along * 44.0 - time * mix(21.0, 39.0, throttle);
-        float knot = pow(0.5 + 0.5 * cos(flow + across * 2.7), 4.0);
-        float body = 1.0 - smoothstep(0.10, 0.98, across);
-        float core = 1.0 - smoothstep(0.045, 0.18 + 0.23 * knot, across);
-        float fade = (1.0 - smoothstep(0.28, 1.0, along)) * smoothstep(0.0, 0.025, along);
-        vec3 plume = mix(vec3(0.34, 0.028, 1.0), vec3(0.018, 0.43, 1.0), body * body);
-        plume = mix(plume, vec3(0.67, 1.0, 1.0), core * (0.91 - 0.53 * along));
-        gl_FragColor = vec4(plume, fade * (0.32 * body + 0.50 * core + 0.19 * knot * body) * (0.74 + 0.26 * throttle));
-        #include <colorspace_fragment>
-      }`
+  // Noctis-style 4-fin volumetric prism nitro plumes + machined aft chamber collars + vapor wake
+  const nitro = createVolumetricNosPlumeMaterial({
+    outer: [0.34, 0.08, 1.0],
+    mid: [0.08, 0.58, 1.0],
+    core: [0.88, 0.99, 1.0],
+    vapor: [0.42, 0.34, 0.92]
   });
   const jets = [];
   for (const s of [-1, 1]) {
@@ -328,13 +308,30 @@ export function buildLuminaMesh() {
     inductionUnit(`${label} / prow intake`, [s*.896,-.045,-2.17], [s*.73,.24,-.64], [.84,.42,.59]);
     inductionUnit(`${label} / side induction well`, [s*1.52,-.153,2.06], [s*.99,.07,.04], [.94,.52,.48]);
     inductionUnit(`${label} / aft nitro chamber`, [s*1.06,-.13,3.14], [0,0,1], [.54,.51,.68]);
-    const jet = component(`${label} nitro plume`, jetGeometry, nitro);
-    jet.position.set(s*1.06, -.13, 3.247);
+    addNosNozzleParts(
+      plate,
+      { alloy, lamps },
+      [s * 1.06, -0.13, 3.24],
+      0.26,
+      { gunmetal: graphite, titanium: frost, ring: 0x58a8ff, core: ice }
+    );
+    const jet = createRadialPlumeMesh(0.26, 3.65, nitro, `${label} nitro plume`);
+    jet.position.set(s*1.06, -.13, 3.29);
     jet.rotation.y = s*.022;
     jet.rotation.x = .032;
-    jet.renderOrder = 1;
+    ship.add(jet);
     jets.push(jet);
   }
+  const nosWake = createNosParticleWake(
+    [
+      { x: -1.06, y: -0.13, z: 3.4, travel: 3.3 },
+      { x: 1.06, y: -0.13, z: 3.4, travel: 3.3 }
+    ],
+    0x9ee0ff,
+    18,
+    0.14
+  );
+  ship.add(nosWake.points);
 
   // Reclined bucket seat, Lyra's suit and hands on a compact open yoke.
   const ball = (mat, color, x,y,z,w,h,d) => plate(mat, color, ellipsoid(x,y,z,w,h,d));
@@ -497,11 +494,13 @@ export function buildLuminaMesh() {
     throttle = THREE.MathUtils.damp(throttle, target, 11, dt);
     nitro.uniforms.time.value = elapsed;
     nitro.uniforms.throttle.value = throttle;
+    nitro.uniforms.ult.value = charge;
     for (let i = 0; i < jets.length; i++) {
-      const flicker = .96+.04*Math.sin(elapsed*29+i*1.9);
-      const width = .92+.33*throttle;
-      jets[i].scale.set(width, width, (1.4+3.9*throttle)*flicker);
+      const flicker = .95+.05*Math.sin(elapsed*29+i*1.9);
+      const width = .88+.28*throttle+.14*charge;
+      jets[i].scale.set(width, width, (.78+.68*throttle+.38*charge)*flicker);
     }
+    nosWake.update(elapsed, throttle, charge);
     const scan = Math.sin(elapsed*2.1), idlePulse = .5+.5*scan;
     const pulse = .5+.5*Math.sin(elapsed*5.2);
     turbinePhase += dt*(1.2+5.6*throttle);

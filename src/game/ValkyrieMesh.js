@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  addNosNozzleParts,
+  createNosParticleWake,
+  createRadialPlumeMesh,
+  createVolumetricNosPlumeMaterial
+} from './ThrusterVFX.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -698,28 +704,33 @@ export function buildValkyrieMesh() {
       ], 10));
     }
 
-    // Twin heavy main engine nacelles + stepped titanium exhaust petals + cyan glowing throat
+    // Twin heavy main engine nacelles + Noctis-style machined NOS nozzles
     plate(armor, silverMid, loft([
       [1.48, s * 0.64, 0.32, 0.14, 0.26, 0.24, 0.86],
       [1.92, s * 0.64, 0.36, 0.14, 0.29, 0.26, 0.88],
       [2.28, s * 0.64, 0.34, 0.14, 0.28, 0.25, 0.90]
     ], 22));
-    plate(titanium, obsidian, loft([
-      [2.24, s * 0.64, 0.35, 0.14, 0.29, 0.26, 0.92],
-      [2.50, s * 0.64, 0.31, 0.14, 0.26, 0.24, 0.94],
-      [2.64, s * 0.64, 0.25, 0.14, 0.21, 0.20, 0.96]
-    ], 20));
-    plate(lamps, cyan, new THREE.TorusGeometry(0.22, 0.025, 8, 22).translate(s * 0.64, 0.14, 2.62));
-    plate(lamps, ice, ellipsoid(s * 0.64, 0.14, 2.56, 0.16, 0.14, 0.08, 12, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy: titanium, lamps },
+      [s * 0.64, 0.14, 2.58],
+      0.245,
+      { gunmetal: obsidian, titanium: silverMid, ring: cyan, core: ice }
+    );
 
-    // Secondary outboard auxiliary thruster pod at rear wing-strut junction
+    // Secondary outboard auxiliary thruster pod + machined NOS nozzle
     plate(titanium, gunmetal, loft([
       [1.68, s * 1.82, 0.20, 0.06, 0.14, 0.14, 0.86],
       [2.16, s * 1.82, 0.18, 0.06, 0.13, 0.13, 0.90],
       [2.36, s * 1.82, 0.14, 0.06, 0.10, 0.10, 0.94]
     ], 16));
-    plate(lamps, cyan, new THREE.TorusGeometry(0.11, 0.016, 6, 16).translate(s * 1.82, 0.06, 2.35));
-    plate(lamps, ice, ellipsoid(s * 1.82, 0.06, 2.31, 0.075, 0.075, 0.05, 10, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy: titanium, lamps },
+      [s * 1.82, 0.06, 2.33],
+      0.13,
+      { gunmetal, titanium: silverMid, ring: cyan, core: ice }
+    );
   }
 
   // Merge all static hull geometry per material for crisp low-draw-call rendering
@@ -732,65 +743,46 @@ export function buildValkyrieMesh() {
     component(label, mergeGeometries(pieces), mat);
   }
 
-  // 5. VOLUMETRIC CROSSED-RIBBON GLSL PLASMA AFTERBURNER PLUMES (Parity with Lumina & Sovereign!)
-  const ribbon = new THREE.PlaneGeometry(0.70, 1.0, 1, 18).translate(0, 0.5, 0).rotateX(Math.PI / 2);
-  const jetGeometry = mergeGeometries([ribbon, ribbon.clone().rotateZ(Math.PI / 2)]);
-  const afterburnerMat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, throttle: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    forceSinglePass: true,
-    toneMapped: false,
-    vertexShader: `
-      varying vec2 strip;
-      void main() {
-        strip = uv;
-        vec3 p = position;
-        float taper = (0.76 + 0.28 * smoothstep(0.0, 0.14, uv.y)) * (1.0 - 0.94 * pow(uv.y, 1.32));
-        p.xy *= taper;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 strip;
-      uniform float time, throttle;
-      void main() {
-        float along = strip.y;
-        float across = abs(strip.x * 2.0 - 1.0);
-        float flow = along * 42.0 - time * mix(22.0, 42.0, throttle);
-        float shock = pow(0.5 + 0.5 * cos(flow + across * 2.5), 4.0);
-        float body = 1.0 - smoothstep(0.08, 0.98, across);
-        float core = 1.0 - smoothstep(0.04, 0.18 + 0.24 * shock, across);
-        float fade = (1.0 - smoothstep(0.26, 1.0, along)) * smoothstep(0.0, 0.025, along);
-        vec3 plume = mix(vec3(0.04, 0.36, 1.0), vec3(0.08, 0.82, 1.0), body * body);
-        plume = mix(plume, vec3(0.84, 0.98, 1.0), core * (0.94 - 0.50 * along));
-        gl_FragColor = vec4(plume, fade * (0.34 * body + 0.54 * core + 0.20 * shock * body) * (0.76 + 0.26 * throttle));
-        #include <colorspace_fragment>
-      }
-    `
+  // 5. NOCTIS-STYLE 4-FIN VOLUMETRIC NOS PLASMA + VAPOR WAKE
+  const afterburnerMat = createVolumetricNosPlumeMaterial({
+    outer: [0.05, 0.42, 0.98],
+    mid: [0.09, 0.78, 1.0],
+    core: [0.95, 0.99, 1.0],
+    vapor: [0.35, 0.62, 0.84]
   });
 
   const mainJets = [];
   const auxJets = [];
   for (const s of [-1, 1]) {
-    const jet = component(`${s < 0 ? 'Port' : 'Starboard'} main plasma plume`, jetGeometry, afterburnerMat);
-    jet.position.set(s * 0.64, 0.14, 2.58);
-    jet.renderOrder = 1;
+    const jet = createRadialPlumeMesh(0.245, 3.55, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} main plasma plume`);
+    jet.position.set(s * 0.64, 0.14, 2.63);
+    ship.add(jet);
     mainJets.push(jet);
 
-    const auxJet = component(`${s < 0 ? 'Port' : 'Starboard'} aux plasma plume`, jetGeometry, afterburnerMat);
-    auxJet.position.set(s * 1.82, 0.06, 2.33);
-    auxJet.renderOrder = 1;
+    const auxJet = createRadialPlumeMesh(0.13, 2.15, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} aux plasma plume`);
+    auxJet.position.set(s * 1.82, 0.06, 2.38);
+    ship.add(auxJet);
     auxJets.push(auxJet);
   }
+
+  const nosWake = createNosParticleWake(
+    [
+      { x: -0.64, y: 0.14, z: 2.75, travel: 3.1 },
+      { x: 0.64, y: 0.14, z: 2.75, travel: 3.1 },
+      { x: -1.82, y: 0.06, z: 2.45, travel: 2.3 },
+      { x: 1.82, y: 0.06, z: 2.45, travel: 2.3 }
+    ],
+    0x9cf2ff,
+    20,
+    0.14
+  );
+  ship.add(nosWake.points);
 
   const engineLight = new THREE.PointLight(0x20c8ff, 3.2, 12);
   engineLight.position.set(0, 0.45, 2.7);
   ship.add(engineLight);
 
-  // Smooth frame-coherent system updates (same architectural contract as LuminaMesh & SovereignMesh)
+  // Smooth frame-coherent system updates (same architectural contract as Noctis, Lumina & Sovereign)
   let lastElapsed = 0;
   let rotorPhase = 0;
   let throttle = 0.35;
@@ -799,20 +791,23 @@ export function buildValkyrieMesh() {
     lastElapsed = elapsed;
     const target = ultActive ? 1.0 : THREE.MathUtils.clamp((boost - 0.65) / 1.25, 0, 1);
     throttle = THREE.MathUtils.damp(throttle, target, 10, dt);
+    const charge = ultActive ? 1.0 : 0.0;
 
     afterburnerMat.uniforms.time.value = elapsed;
     afterburnerMat.uniforms.throttle.value = throttle;
+    afterburnerMat.uniforms.ult.value = charge;
 
     for (let i = 0; i < mainJets.length; i++) {
-      const flicker = 0.96 + 0.04 * Math.sin(elapsed * 30 + i * 2.2);
-      const width = 0.94 + 0.32 * throttle;
-      mainJets[i].scale.set(width, width, (1.55 + 3.5 * throttle) * flicker);
+      const flicker = 0.95 + 0.05 * Math.sin(elapsed * 30 + i * 2.2);
+      const width = 0.88 + 0.28 * throttle + 0.14 * charge;
+      mainJets[i].scale.set(width, width, (0.78 + 0.68 * throttle + 0.38 * charge) * flicker);
     }
     for (let i = 0; i < auxJets.length; i++) {
       const flicker = 0.95 + 0.05 * Math.sin(elapsed * 34 + i * 1.7);
-      const width = 0.48 + 0.18 * throttle;
-      auxJets[i].scale.set(width, width, (0.85 + 2.1 * throttle) * flicker);
+      const width = 0.86 + 0.26 * throttle + 0.12 * charge;
+      auxJets[i].scale.set(width, width, (0.76 + 0.64 * throttle + 0.34 * charge) * flicker);
     }
+    nosWake.update(elapsed, throttle, charge);
 
     rotorPhase += dt * (2.6 + 8.5 * throttle);
     for (let i = 0; i < intakeRotors.length; i++) {
@@ -820,7 +815,6 @@ export function buildValkyrieMesh() {
     }
 
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2);
-    const charge = ultActive ? 1.0 : 0.0;
     lamps.color.setScalar(1.0 + 0.06 * pulse + charge * (0.24 + 0.14 * Math.sin(elapsed * 12)));
     armor.emissiveIntensity = charge * (0.07 + 0.04 * pulse);
     engineLight.intensity = 2.6 + throttle * 1.7 + charge * 1.2;

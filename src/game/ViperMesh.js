@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  addNosNozzleParts,
+  createNosParticleWake,
+  createRadialPlumeMesh,
+  createVolumetricNosPlumeMaterial
+} from './ThrusterVFX.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -551,13 +557,18 @@ export function buildViperMesh() {
     // Side cooling vent slit & cyan trim on outer pod flank
     plate(lamps, cyan, piping([[s * 3.46, 0.28, 0.42], [s * 3.54, 0.24, 1.05], [s * 3.44, 0.20, 1.62]], 0.015, 8));
 
-    // Outboard pod rear thruster nozzle & glowing cyan exhaust ring
+    // Outboard pod rear NOS nozzle
     plate(carbon, matteDark, loft([
       [2.08, s * 3.14, 0.25, 0.20, 0.18, 0.17, 0.90],
-      [2.32, s * 3.14, 0.21, 0.20, 0.16, 0.15, 0.94]
+      [2.30, s * 3.14, 0.21, 0.20, 0.16, 0.15, 0.94]
     ], 18));
-    plate(lamps, cyan, new THREE.TorusGeometry(0.16, 0.022, 7, 18).translate(s * 3.14, 0.20, 2.31));
-    plate(lamps, ice, ellipsoid(s * 3.14, 0.20, 2.27, 0.11, 0.11, 0.06, 10, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy: steel, lamps },
+      [s * 3.14, 0.20, 2.29],
+      0.165,
+      { gunmetal: matteDark, titanium: brightSteel, ring: cyan, core: ice }
+    );
 
     // 3E. TWIN WING-MOUNTED PHYSICAL ION LANCE PROJECTOR CANNONS (sleek hardware barrel, no frozen laser!)
     // Contoured armored underwing cannon nacelle & cylindrical barrel housing
@@ -610,14 +621,19 @@ export function buildViperMesh() {
     ], 6));
     plate(lamps, cyan, piping([[s * 0.86, 0.40, 0.52], [s * 1.06, 0.74, 1.02], [s * 1.24, 1.04, 1.46]], 0.014, 8));
 
-    // Main central twin engine shrouds & glowing afterburner rings
+    // Main central twin engine shrouds + Noctis-style machined NOS nozzles
     plate(steel, obsidian, loft([
       [1.76, s * 0.48, 0.30, 0.08, 0.26, 0.22, 0.90],
       [2.12, s * 0.48, 0.28, 0.08, 0.24, 0.21, 0.94],
-      [2.34, s * 0.48, 0.22, 0.08, 0.19, 0.17, 0.96]
+      [2.32, s * 0.48, 0.23, 0.08, 0.20, 0.18, 0.96]
     ], 20));
-    plate(lamps, cyan, new THREE.TorusGeometry(0.19, 0.024, 8, 22).translate(s * 0.48, 0.08, 2.33));
-    plate(lamps, ice, ellipsoid(s * 0.48, 0.08, 2.28, 0.13, 0.12, 0.07, 12, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy: steel, lamps },
+      [s * 0.48, 0.08, 2.30],
+      0.215,
+      { gunmetal: obsidian, titanium: brightSteel, ring: cyan, core: ice }
+    );
   }
 
   // Merge all static hull plates per material
@@ -630,65 +646,46 @@ export function buildViperMesh() {
     component(label, mergeGeometries(pieces), mat);
   }
 
-  // 4. VOLUMETRIC CROSSED-RIBBON GLSL AFTERBURNER PLUMES (Main twin + outboard pods!)
-  const ribbon = new THREE.PlaneGeometry(0.66, 1.0, 1, 18).translate(0, 0.5, 0).rotateX(Math.PI / 2);
-  const jetGeometry = mergeGeometries([ribbon, ribbon.clone().rotateZ(Math.PI / 2)]);
-  const afterburnerMat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, throttle: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    forceSinglePass: true,
-    toneMapped: false,
-    vertexShader: `
-      varying vec2 strip;
-      void main() {
-        strip = uv;
-        vec3 p = position;
-        float taper = (0.74 + 0.30 * smoothstep(0.0, 0.14, uv.y)) * (1.0 - 0.94 * pow(uv.y, 1.32));
-        p.xy *= taper;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 strip;
-      uniform float time, throttle;
-      void main() {
-        float along = strip.y;
-        float across = abs(strip.x * 2.0 - 1.0);
-        float flow = along * 44.0 - time * mix(24.0, 46.0, throttle);
-        float shock = pow(0.5 + 0.5 * cos(flow + across * 2.5), 4.0);
-        float body = 1.0 - smoothstep(0.08, 0.98, across);
-        float core = 1.0 - smoothstep(0.04, 0.18 + 0.24 * shock, across);
-        float fade = (1.0 - smoothstep(0.26, 1.0, along)) * smoothstep(0.0, 0.025, along);
-        vec3 plume = mix(vec3(0.02, 0.38, 1.0), vec3(0.0, 0.92, 1.0), body * body);
-        plume = mix(plume, vec3(0.88, 1.0, 1.0), core * (0.95 - 0.50 * along));
-        gl_FragColor = vec4(plume, fade * (0.35 * body + 0.55 * core + 0.20 * shock * body) * (0.76 + 0.26 * throttle));
-        #include <colorspace_fragment>
-      }
-    `
+  // 4. NOCTIS-STYLE 4-FIN VOLUMETRIC NOS PLASMA + VAPOR WAKE (Main twin + outboard pods!)
+  const afterburnerMat = createVolumetricNosPlumeMaterial({
+    outer: [0.03, 0.44, 0.98],
+    mid: [0.05, 0.88, 1.0],
+    core: [0.95, 1.0, 1.0],
+    vapor: [0.32, 0.66, 0.86]
   });
 
   const mainJets = [];
   const podJets = [];
   for (const s of [-1, 1]) {
-    const jet = component(`${s < 0 ? 'Port' : 'Starboard'} main ion plume`, jetGeometry, afterburnerMat);
-    jet.position.set(s * 0.48, 0.08, 2.30);
-    jet.renderOrder = 1;
+    const jet = createRadialPlumeMesh(0.22, 3.6, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} main ion plume`);
+    jet.position.set(s * 0.48, 0.08, 2.35);
+    ship.add(jet);
     mainJets.push(jet);
 
-    const podJet = component(`${s < 0 ? 'Port' : 'Starboard'} pod ion plume`, jetGeometry, afterburnerMat);
-    podJet.position.set(s * 3.14, 0.20, 2.28);
-    podJet.renderOrder = 1;
+    const podJet = createRadialPlumeMesh(0.17, 2.55, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} pod ion plume`);
+    podJet.position.set(s * 3.14, 0.20, 2.34);
+    ship.add(podJet);
     podJets.push(podJet);
   }
+
+  const nosWake = createNosParticleWake(
+    [
+      { x: -0.48, y: 0.08, z: 2.45, travel: 3.1 },
+      { x: 0.48, y: 0.08, z: 2.45, travel: 3.1 },
+      { x: -3.14, y: 0.20, z: 2.42, travel: 2.4 },
+      { x: 3.14, y: 0.20, z: 2.42, travel: 2.4 }
+    ],
+    0x90f8ff,
+    20,
+    0.14
+  );
+  ship.add(nosWake.points);
 
   const engineLight = new THREE.PointLight(0x00f0ff, 3.4, 13);
   engineLight.position.set(0, 0.45, 2.55);
   ship.add(engineLight);
 
-  // Smooth frame-coherent system updates (same architectural contract as LuminaMesh, SovereignMesh & ValkyrieMesh)
+  // Smooth frame-coherent system updates
   let lastElapsed = 0;
   let rotorPhase = 0;
   let throttle = 0.38;
@@ -697,20 +694,23 @@ export function buildViperMesh() {
     lastElapsed = elapsed;
     const target = ultActive ? 1.0 : THREE.MathUtils.clamp((boost - 0.65) / 1.25, 0, 1);
     throttle = THREE.MathUtils.damp(throttle, target, 11, dt);
+    const charge = ultActive ? 1.0 : 0.0;
 
     afterburnerMat.uniforms.time.value = elapsed;
     afterburnerMat.uniforms.throttle.value = throttle;
+    afterburnerMat.uniforms.ult.value = charge;
 
     for (let i = 0; i < mainJets.length; i++) {
-      const flicker = 0.96 + 0.04 * Math.sin(elapsed * 32 + i * 2.1);
-      const width = 0.90 + 0.30 * throttle;
-      mainJets[i].scale.set(width, width, (1.65 + 3.7 * throttle) * flicker);
+      const flicker = 0.95 + 0.05 * Math.sin(elapsed * 32 + i * 2.1);
+      const width = 0.88 + 0.28 * throttle + 0.14 * charge;
+      mainJets[i].scale.set(width, width, (0.80 + 0.70 * throttle + 0.38 * charge) * flicker);
     }
     for (let i = 0; i < podJets.length; i++) {
       const flicker = 0.95 + 0.05 * Math.sin(elapsed * 35 + i * 1.8);
-      const width = 0.64 + 0.22 * throttle;
-      podJets[i].scale.set(width, width, (1.15 + 2.5 * throttle) * flicker);
+      const width = 0.86 + 0.26 * throttle + 0.12 * charge;
+      podJets[i].scale.set(width, width, (0.76 + 0.64 * throttle + 0.34 * charge) * flicker);
     }
+    nosWake.update(elapsed, throttle, charge);
 
     rotorPhase += dt * (2.8 + 9.0 * throttle);
     for (let i = 0; i < intakeRotors.length; i++) {
@@ -718,7 +718,6 @@ export function buildViperMesh() {
     }
 
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.8);
-    const charge = ultActive ? 1.0 : 0.0;
     lamps.color.setScalar(1.0 + 0.07 * pulse + charge * (0.28 + 0.16 * Math.sin(elapsed * 13)));
     carapace.emissiveIntensity = charge * (0.08 + 0.05 * pulse);
     engineLight.intensity = 2.8 + throttle * 1.8 + charge * 1.3;

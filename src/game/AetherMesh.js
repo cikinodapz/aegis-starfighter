@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { airfoilWing, loft } from './ShipGeometry.js';
+import {
+  addNosNozzleParts,
+  createRadialPlumeMesh,
+  createVolumetricNosPlumeMaterial
+} from './ThrusterVFX.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -506,41 +511,11 @@ export function buildAetherMesh() {
     `
   });
 
-  const afterburnerMat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, throttle: { value: 0 }, ult: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    forceSinglePass: true,
-    toneMapped: false,
-    vertexShader: `
-      varying vec2 strip;
-      void main() {
-        strip = uv;
-        vec3 p = position;
-        float taper = (0.72 + 0.32 * smoothstep(0.0, 0.15, uv.y)) * (1.0 - 0.94 * pow(uv.y, 1.34));
-        p.xy *= taper;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 strip;
-      uniform float time, throttle, ult;
-      void main() {
-        float along = strip.y;
-        float across = abs(strip.x * 2.0 - 1.0);
-        float flow = along * 46.0 - time * mix(23.0, 45.0, max(throttle, ult));
-        float diamond = pow(0.5 + 0.5 * cos(flow + across * 2.6), 4.0);
-        float body = 1.0 - smoothstep(0.08, 0.98, across);
-        float core = 1.0 - smoothstep(0.04, 0.17 + 0.24 * diamond, across);
-        float fade = (1.0 - smoothstep(0.24, 1.0, along)) * smoothstep(0.0, 0.025, along);
-        vec3 plume = mix(vec3(0.02, 0.30, 0.98), vec3(0.0, 0.88, 1.0), body * body);
-        plume = mix(plume, vec3(0.90, 1.0, 1.0), core * (0.94 - 0.48 * along));
-        gl_FragColor = vec4(plume, fade * (0.34 * body + 0.58 * core + 0.20 * diamond * body) * (0.72 + 0.30 * throttle + 0.26 * ult));
-        #include <colorspace_fragment>
-      }
-    `
+  const afterburnerMat = createVolumetricNosPlumeMaterial({
+    outer: [0.03, 0.38, 0.98],
+    mid: [0.06, 0.86, 1.0],
+    core: [0.96, 1.0, 1.0],
+    vapor: [0.30, 0.60, 0.86]
   });
 
   for (const s of [-1, 1]) {
@@ -685,14 +660,18 @@ export function buildAetherMesh() {
     for (let i = 0; i < 3; i++) {
       plate(alloy, gunmetal, new THREE.TorusGeometry(0.415, 0.032, 8, 22).translate(s * 0.96, 0.22, 0.85 + i * 0.50));
     }
-    // Stepped multi-petal afterburner nozzle
+    // Noctis-style machined NOS afterburner nozzle
     plate(carbon, matteDark, loft([
       [2.15, s * 0.96, 0.305, 0.22, 0.305, 0.290, 0.96],
-      [2.35, s * 0.96, 0.265, 0.22, 0.265, 0.250, 0.96],
-      [2.50, s * 0.96, 0.215, 0.22, 0.215, 0.205, 0.96]
+      [2.36, s * 0.96, 0.275, 0.22, 0.275, 0.260, 0.96]
     ], 20));
-    plate(lamps, cyanCore, new THREE.TorusGeometry(0.200, 0.030, 8, 22).translate(s * 0.96, 0.22, 2.44));
-    plate(lamps, iceWhite, ellipsoid(s * 0.96, 0.22, 2.40, 0.140, 0.140, 0.070, 12, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy, lamps },
+      [s * 0.96, 0.22, 2.44],
+      0.23,
+      { gunmetal: matteDark, titanium: steelBright, ring: cyanCore, core: iceWhite }
+    );
     plate(carbon, obsidian, new THREE.BoxGeometry(0.030, 0.055, 0.30).translate(s * 1.24, 0.22, 2.30));
 
     const rotor = new THREE.Mesh(rotorGeometry, alloy);
@@ -792,17 +771,10 @@ export function buildAetherMesh() {
     flare.renderOrder = 1;
     muzzleFlares.push(flare);
 
-    // 14. Volumetric crossed-ribbon shock-diamond afterburner plume
-    const jet = component(
-      `${s < 0 ? 'Port' : 'Starboard'} shock-diamond plume`,
-      mergeGeometries([
-        new THREE.PlaneGeometry(0.62, 1.0, 1, 18).translate(0, 0.5, 0).rotateX(Math.PI / 2),
-        new THREE.PlaneGeometry(0.62, 1.0, 1, 18).translate(0, 0.5, 0).rotateX(Math.PI / 2).rotateZ(Math.PI / 2)
-      ]),
-      afterburnerMat
-    );
-    jet.position.set(s * 0.96, 0.22, 2.44);
-    jet.renderOrder = 1;
+    // 14. Noctis-style 4-fin volumetric shock-diamond & vapor NOS plume
+    const jet = createRadialPlumeMesh(0.235, 3.7, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} shock-diamond plume`);
+    jet.position.set(s * 0.96, 0.22, 2.49);
+    ship.add(jet);
     jets.push(jet);
   }
 
@@ -975,8 +947,8 @@ export function buildAetherMesh() {
 
     for (let i = 0; i < jets.length; i++) {
       const flicker = 0.95 + 0.05 * Math.sin(elapsed * 31 + i * 2.1);
-      const width = 0.88 + 0.30 * throttle + 0.12 * charge;
-      jets[i].scale.set(width, width, (1.55 + 3.6 * throttle + 1.4 * charge) * flicker);
+      const width = 0.88 + 0.28 * throttle + 0.14 * charge;
+      jets[i].scale.set(width, width, (0.80 + 0.70 * throttle + 0.42 * charge) * flicker);
     }
 
     turbinePhase += dt * (2.6 + 9.5 * throttle);

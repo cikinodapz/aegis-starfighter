@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  addNosNozzleParts,
+  createNosParticleWake,
+  createRadialPlumeMesh,
+  createVolumetricNosPlumeMaterial
+} from './ThrusterVFX.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -797,14 +803,18 @@ export function buildSovereignMesh() {
       [1.90, s * 0.58, 0.10, 0.67, 0.05, 0.03, 0.82]
     ], 12));
 
-    // Multi-petal afterburner nozzle + glowing inner plasma throat
+    // Noctis-style machined NOS nozzle + glowing crimson-violet plasma throat
     plate(carbon, matteDark, loft([
       [2.12, s * 0.58, 0.33, 0.33, 0.31, 0.26],
-      [2.38, s * 0.58, 0.29, 0.33, 0.28, 0.24],
-      [2.54, s * 0.58, 0.23, 0.33, 0.22, 0.20]
+      [2.38, s * 0.58, 0.29, 0.33, 0.28, 0.24]
     ], 20));
-    plate(veins, crimson, new THREE.TorusGeometry(0.21, 0.026, 8, 22).translate(s * 0.58, 0.33, 2.52));
-    plate(veins, crimsonHot, ellipsoid(s * 0.58, 0.33, 2.46, 0.15, 0.15, 0.08, 12, 8));
+    addNosNozzleParts(
+      plate,
+      { alloy: steel, lamps: veins },
+      [s * 0.58, 0.33, 2.48],
+      0.235,
+      { gunmetal: matteDark, titanium: brightSteel, ring: crimson, core: 0xffeef4 }
+    );
 
     // 4G. TOWERING OUTWARD-CANTED V-TAIL FINS + BRANCHING CRIMSON VEINS
     // Cant outward smoothly from nacelle shoulder (x=0.84, y=0.38) up to razor tip (x=1.78, y=2.22)
@@ -852,52 +862,30 @@ export function buildSovereignMesh() {
     component(label, mergeGeometries(pieces), mat);
   }
 
-  // 5. VOLUMETRIC CRIMSON-VIOLET AFTERBURNER PLUMES (Crossed-ribbon GLSL shader)
-  const ribbon = new THREE.PlaneGeometry(0.68, 1.0, 1, 18).translate(0, 0.5, 0).rotateX(Math.PI / 2);
-  const jetGeometry = mergeGeometries([ribbon, ribbon.clone().rotateZ(Math.PI / 2)]);
-  const afterburnerMat = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, throttle: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    forceSinglePass: true,
-    toneMapped: false,
-    vertexShader: `
-      varying vec2 strip;
-      void main() {
-        strip = uv;
-        vec3 p = position;
-        float taper = (0.76 + 0.30 * smoothstep(0.0, 0.14, uv.y)) * (1.0 - 0.94 * pow(uv.y, 1.32));
-        p.xy *= taper;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 strip;
-      uniform float time, throttle;
-      void main() {
-        float along = strip.y;
-        float across = abs(strip.x * 2.0 - 1.0);
-        float flow = along * 40.0 - time * mix(22.0, 42.0, throttle);
-        float shock = pow(0.5 + 0.5 * cos(flow + across * 2.4), 4.0);
-        float body = 1.0 - smoothstep(0.08, 0.98, across);
-        float core = 1.0 - smoothstep(0.04, 0.18 + 0.24 * shock, across);
-        float fade = (1.0 - smoothstep(0.24, 1.0, along)) * smoothstep(0.0, 0.025, along);
-        vec3 plume = mix(vec3(0.46, 0.03, 0.96), vec3(1.0, 0.06, 0.28), body * body);
-        plume = mix(plume, vec3(1.0, 0.80, 0.88), core * (0.94 - 0.50 * along));
-        gl_FragColor = vec4(plume, fade * (0.34 * body + 0.54 * core + 0.20 * shock * body) * (0.76 + 0.26 * throttle));
-        #include <colorspace_fragment>
-      }
-    `
+  // 5. NOCTIS-STYLE 4-FIN VOLUMETRIC CRIMSON-VIOLET NOS PLUMES + EMBER WAKE
+  const afterburnerMat = createVolumetricNosPlumeMaterial({
+    outer: [0.54, 0.04, 0.94],
+    mid: [1.0, 0.10, 0.34],
+    core: [1.0, 0.90, 0.95],
+    vapor: [0.64, 0.18, 0.74]
   });
   const jets = [];
   for (const s of [-1, 1]) {
-    const jet = component(`${s < 0 ? 'Port' : 'Starboard'} afterburner plume`, jetGeometry, afterburnerMat);
-    jet.position.set(s * 0.58, 0.33, 2.48);
-    jet.renderOrder = 1;
+    const jet = createRadialPlumeMesh(0.24, 3.6, afterburnerMat, `${s < 0 ? 'Port' : 'Starboard'} afterburner plume`);
+    jet.position.set(s * 0.58, 0.33, 2.53);
+    ship.add(jet);
     jets.push(jet);
   }
+  const nosWake = createNosParticleWake(
+    [
+      { x: -0.58, y: 0.33, z: 2.65, travel: 3.2 },
+      { x: 0.58, y: 0.33, z: 2.65, travel: 3.2 }
+    ],
+    0xff6894,
+    20,
+    0.15
+  );
+  ship.add(nosWake.points);
 
   // 6. COILING VIOLET-WHITE BIO-LIGHTNING PLASMA TENDRILS (Matches artwork's sinuous energy arcs!)
   const tendrilMat = new THREE.ShaderMaterial({
@@ -1035,8 +1023,10 @@ export function buildSovereignMesh() {
     const target = ultActive ? 1.0 : THREE.MathUtils.clamp((boost - 0.65) / 1.25, 0, 1);
     throttle = THREE.MathUtils.damp(throttle, target, 10, dt);
 
+    const charge = ultActive ? 1.0 : 0.0;
     afterburnerMat.uniforms.time.value = elapsed;
     afterburnerMat.uniforms.throttle.value = throttle;
+    afterburnerMat.uniforms.ult.value = charge;
     flareMat.uniforms.time.value = elapsed;
     flareMat.uniforms.power.value = ultActive ? 1.35 : 1.0;
     wingTipBurstMat.uniforms.time.value = elapsed;
@@ -1045,10 +1035,11 @@ export function buildSovereignMesh() {
     tendrilMat.uniforms.power.value = ultActive ? 1.35 : 0.92;
 
     for (let i = 0; i < jets.length; i++) {
-      const flicker = 0.96 + 0.04 * Math.sin(elapsed * 31 + i * 2.1);
-      const width = 0.92 + 0.32 * throttle;
-      jets[i].scale.set(width, width, (1.5 + 3.4 * throttle) * flicker);
+      const flicker = 0.95 + 0.05 * Math.sin(elapsed * 31 + i * 2.1);
+      const width = 0.88 + 0.28 * throttle + 0.14 * charge;
+      jets[i].scale.set(width, width, (0.78 + 0.68 * throttle + 0.38 * charge) * flicker);
     }
+    nosWake.update(elapsed, throttle, charge);
 
     rotorPhase += dt * (2.5 + 8.5 * throttle);
     for (let i = 0; i < intakeRotors.length; i++) {
@@ -1056,7 +1047,6 @@ export function buildSovereignMesh() {
     }
 
     const veinPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.4);
-    const charge = ultActive ? 1.0 : 0.0;
     veins.color.setScalar(1.0 + 0.08 * veinPulse + charge * (0.24 + 0.14 * Math.sin(elapsed * 12)));
     carapace.emissiveIntensity = charge * (0.08 + 0.05 * veinPulse);
     engineLight.intensity = 2.6 + throttle * 1.8 + charge * 1.2;
