@@ -1,5 +1,4 @@
 import { PHANTOM_DURATION, PHANTOM_COOLDOWN } from '../game/PhantomOverdrive.js';
-import { VECTOR_REVERSAL } from '../game/VectorReversal.js';
 
 export const SHIPS = [
   {
@@ -236,7 +235,7 @@ export const SHIPS = [
     class: 'Vector Defense Interceptor',
     unlocked: true,
     image: './assets/ship_noctis.jpg',
-    tagline: 'A low-slung carbon interceptor with swept blade wings, four cryo jets, and a forward counterfire field.',
+    tagline: 'A low-slung carbon interceptor with swept blade wings, six cryo jets, and scissor-lattice cryo beams.',
     stats: {
       hp: 115,
       shield: 110,
@@ -259,11 +258,11 @@ export const SHIPS = [
       muzzle: { x: 0.90, y: -0.03, z: -3.05 }
     },
     ultimate: {
-      name: 'VECTOR REVERSAL',
-      shortName: 'VECTOR REVERSAL',
-      description: 'Restores 20 shield and opens a steerable frontal field for 5.2 seconds. Each intercepted shot becomes a seeking counterbolt and restores 2 more shield, up to 24 extra. Watch your flanks.',
-      duration: VECTOR_REVERSAL.duration,
-      type: VECTOR_REVERSAL.type
+      name: 'CRYO SCISSOR CONVERGENCE',
+      shortName: 'CRYO SCISSOR',
+      description: 'Activates Phase Invulnerability and unleashes counter-sweeping Quad Cryo-Crimson Scissor Beams with traveling shock rings, piercing cryo lances, and homing warheads.',
+      duration: 5.0,
+      type: 'cryo_scissor'
     }
   }
 ];

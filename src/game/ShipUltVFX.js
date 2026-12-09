@@ -34,6 +34,22 @@ const PALETTES = {
     accent: new THREE.Color(0x5c9eff),
     ringA: new THREE.Color(0x00f4ff),
     ringB: new THREE.Color(0x3b7bff)
+  },
+  cryo_scissor: {
+    outer: new THREE.Color(0x0b58ff),
+    mid: new THREE.Color(0x38eaff),
+    core: new THREE.Color(0xf4feff),
+    accent: new THREE.Color(0xff2654),
+    ringA: new THREE.Color(0x46eaff),
+    ringB: new THREE.Color(0xff2858)
+  },
+  cryo_scissor_crimson: {
+    outer: new THREE.Color(0x8c0eff),
+    mid: new THREE.Color(0xff2856),
+    core: new THREE.Color(0xfff0f6),
+    accent: new THREE.Color(0x54ecff),
+    ringA: new THREE.Color(0xff2856),
+    ringB: new THREE.Color(0x54ecff)
   }
 };
 
@@ -431,6 +447,7 @@ export class ShipUltVFX {
     this.beams = [];
     this.muzzles = [];
     this.auraRings = [];
+    this.travelRings = [];
     this.dome = null;
 
     if (type === 'nova_barrage') {
@@ -508,6 +525,61 @@ export class ShipUltVFX {
       prongHalo.position.set(0, 0.04, -2.25);
       this.root.add(shipRing, prongHalo);
       this.auraRings.push({ mesh: shipRing, spin: 2.2 }, { mesh: prongHalo, spin: -4.5 });
+    } else if (type === 'cryo_scissor') {
+      // NOCTIS VEGA: Interlocking Quad Cryo-Crimson Scissor Beams + Forward Hex Prism + Traveling Beam Shock Rings
+      const crimPal = PALETTES.cryo_scissor_crimson;
+
+      // 1. Twin Primary Intake Cryo-Scissor Beams (wide X-cross sweep)
+      [[-0.90, -1], [0.90, 1]].forEach(([offsetX, side]) => {
+        const beam = createVolumetricBeam(pal, 0.84, 68, 44.0, 3.5 * side);
+        beam.position.set(offsetX, -0.02, -3.05);
+        this.root.add(beam);
+        this.beams.push({ mesh: beam, baseX: offsetX, scissorSide: side, scissorRole: 'inner' });
+
+        const flare = createMuzzleFlare(pal, 2.85);
+        flare.position.set(offsetX, 0.0, -3.05);
+        this.root.add(flare);
+        this.muzzles.push({ mesh: flare, baseX: offsetX });
+      });
+
+      // 2. Twin Outer Wing-Blade Crimson-Ion Pincer Beams (counter-phase sweep)
+      [[-2.78, -1], [2.78, 1]].forEach(([offsetX, side]) => {
+        const beam = createVolumetricBeam(crimPal, 0.56, 64, 50.0, -4.0 * side);
+        beam.position.set(offsetX, 0.04, 0.52);
+        this.root.add(beam);
+        this.beams.push({ mesh: beam, baseX: offsetX, scissorSide: side, scissorRole: 'outer' });
+
+        const flare = createMuzzleFlare(crimPal, 2.25);
+        flare.position.set(offsetX, 0.06, 0.52);
+        this.root.add(flare);
+        this.muzzles.push({ mesh: flare, baseX: offsetX });
+      });
+
+      // 3. Tactical Ring under hull + Forward Hexagonal Cryo-Prism Ring ahead of nose
+      const shipRing = createAuraRing(type, pal, 4.1);
+      shipRing.position.set(0, -0.22, -0.1);
+      const prismRing = createAuraRing('ion_tempest', crimPal, 2.15);
+      prismRing.position.set(0, 0.04, -3.35);
+      this.root.add(shipRing, prismRing);
+      this.auraRings.push({ mesh: shipRing, spin: -2.8 }, { mesh: prismRing, spin: 5.2 });
+
+      // 4. Four Kinetic Shock Rings that shoot forward down the scissor corridor
+      for (let i = 0; i < 4; i++) {
+        const ringGeo = new THREE.RingGeometry(1.12, 1.23, 6);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0x62f0ff : 0xff3662,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.renderOrder = 3;
+        this.root.add(ring);
+        this.travelRings.push({ mesh: ring, mat: ringMat, phase: i / 4 });
+      }
     } else {
       // PHANTOM VIPER-X: Fresnel Stealth Phase Shield + Sweeping Twin Wing Ion Lances + Center Piercer
       this.dome = createPhaseDome(type, pal, 3.0);
@@ -550,18 +622,37 @@ export class ShipUltVFX {
     const env = fadeIn * fadeOut;
 
     const beamWidthPulse = (0.94 + 0.08 * Math.sin(elapsed * 28.0)) * (0.45 + 0.55 * fadeIn);
+    const scissorWave = Math.sin(this.age * 4.2);
 
     for (const b of this.beams) {
-      const sweepYaw = b.sweepIdx >= 0
-        ? Math.sin(elapsed * 6.0 + (b.sweepIdx === 0 ? 0 : Math.PI * 0.85)) * 0.145
-        : 0;
+      let sweepYaw = 0;
+      let widthScale = beamWidthPulse;
+      if (b.scissorRole === 'inner') {
+        // Cross inward over the nose, then slash wide outward like twin cryo-scythes
+        sweepYaw = b.scissorSide * (0.21 * scissorWave - 0.03);
+        widthScale *= 0.92 + 0.24 * Math.abs(scissorWave);
+      } else if (b.scissorRole === 'outer') {
+        // Counter-phase pincer sweep from the swept wing blades
+        sweepYaw = -b.scissorSide * (0.12 + 0.17 * scissorWave);
+        widthScale *= 0.88 + 0.18 * Math.max(0, -scissorWave);
+      } else if (b.sweepIdx >= 0) {
+        sweepYaw = Math.sin(elapsed * 6.0 + (b.sweepIdx === 0 ? 0 : Math.PI * 0.85)) * 0.145;
+      }
       b.mesh.position.x = b.baseX;
       b.mesh.rotation.y = sweepYaw;
-      b.mesh.scale.set(beamWidthPulse, beamWidthPulse, 1.0);
+      b.mesh.scale.set(widthScale, widthScale, 1.0);
       for (const mat of b.mesh.userData.materials) {
         mat.uniforms.time.value = elapsed;
         mat.uniforms.env.value = env;
       }
+    }
+
+    for (const tr of this.travelRings) {
+      const u = (tr.phase + this.age * 1.45) % 1.0;
+      tr.mesh.position.set(0, 0.04, -3.1 - u * 44.0);
+      tr.mesh.rotation.z = this.age * (tr.phase * 2 > 0.8 ? 4.2 : -4.2) + u * 2.5;
+      tr.mesh.scale.setScalar(0.85 + u * 3.4);
+      tr.mat.opacity = Math.sin(u * Math.PI) * 0.78 * env;
     }
 
     for (const m of this.muzzles) {
@@ -605,17 +696,27 @@ export class ShipUltVFX {
         positions[i * 3] = Math.cos(ang) * r;
         positions[i * 3 + 1] = Math.sin(u * Math.PI) * 1.1 - 0.1;
         positions[i * 3 + 2] = Math.sin(ang) * r - 1.2;
+      } else if (type === 'cryo_scissor' && i % 3 === 0) {
+        // 1/3 of Noctis's sparks weave in a figure-8 scissor helix ahead of the nose
+        const z = -2.4 - u * 42.0;
+        const amp = 1.1 + u * 5.2;
+        const twist = u * 10.0 - this.age * 5.5 + sd.angle;
+        positions[i * 3] = Math.sin(twist) * amp;
+        positions[i * 3 + 1] = Math.cos(twist * 2.0) * 0.55;
+        positions[i * 3 + 2] = z;
       } else {
         // High-speed plasma sparks streaming along the beams
         const spreadX =
-          type === 'ion_tempest' ? 4.2 : type === 'crimson_storm' ? 2.4 : type === 'arc_convergence' ? 0.9 : 1.7;
+          type === 'ion_tempest' ? 4.2 : type === 'crimson_storm' ? 2.4 : type === 'cryo_scissor' ? 1.5 : type === 'arc_convergence' ? 0.9 : 1.7;
         // 2/3 of Aether's sparks ride the three converging rail beams
         const baseOffset =
           type === 'arc_convergence'
             ? [-1.14, 0, 1.14][i % 3]
-            : type === 'nova_barrage'
-              ? i % 2 === 0 ? -0.74 : 0.74
-              : 0;
+            : type === 'cryo_scissor'
+              ? [-2.78, -0.90, 0.90, 2.78][i % 4]
+              : type === 'nova_barrage'
+                ? i % 2 === 0 ? -0.74 : 0.74
+                : 0;
         positions[i * 3] = baseOffset + sd.lane * spreadX * (0.35 + u * 0.75);
         positions[i * 3 + 1] = Math.sin(sd.angle + u * 6.0) * 0.65;
         positions[i * 3 + 2] = -2.8 - u * 54.0;
@@ -641,6 +742,7 @@ export class ShipUltVFX {
     this.beams = [];
     this.muzzles = [];
     this.auraRings = [];
+    this.travelRings = [];
     this.dome = null;
   }
 }

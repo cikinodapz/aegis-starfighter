@@ -268,6 +268,7 @@ export class WeaponSystem {
       return;
     }
     if (this.ultType === 'arc_convergence') this.sound.playArcConvergence?.();
+    else if (this.ultType === 'cryo_scissor') this.sound.playCryoScissor?.();
     else this.sound.playUltimate();
     this.vfx.addShake(1.3);
     this.vfx.spawnShockwave(playerPos, this.shipDef.colors.ultColor, 15);
@@ -307,6 +308,16 @@ export class WeaponSystem {
           new THREE.Vector3(playerPos.x + spread, 0, playerPos.z - 0.5),
           spread * 6.0,
           66,
+          enemies
+        );
+      }
+    } else if (this.ultType === 'cryo_scissor') {
+      for (let i = 0; i < 6; i++) {
+        const spread = ((i / 5) - 0.5) * 5.2;
+        this._spawnMissile(
+          new THREE.Vector3(playerPos.x + spread, 0, playerPos.z - 0.4),
+          spread * 6.8,
+          64,
           enemies
         );
       }
@@ -750,16 +761,37 @@ export class WeaponSystem {
               );
             }
           }
+        } else if (this.ultType === 'cryo_scissor') {
+          if (enemies.length > 0 && Math.random() < 0.45) {
+            const zaps = this._fireChainTesla(playerPos, enemies, 4, baseDmg * 1.65, 0x66e8ff);
+            instantDamageEvents.push(...zaps);
+          }
+          if (Math.random() < 0.52) {
+            const sweep = Math.sin((this.shipUltVfx?.age || 0) * 4.2);
+            for (const side of [-1, 1]) {
+              this._spawnBullet(
+                new THREE.Vector3(playerPos.x + side * 0.9, 0, playerPos.z - 3.0),
+                side * (sweep * 18.0),
+                -94,
+                baseDmg * 1.95,
+                sweep > 0 ? 0x76f4ff : 0xff4c78,
+                'rail',
+                true
+              );
+            }
+          }
         }
 
         const beamHalfWidth =
-          this.ultType === 'arc_convergence'
-            ? 6.8
-            : this.ultType === 'ion_tempest'
-              ? 8.5
-              : this.ultType === 'crimson_storm'
-                ? 6.2
-                : 4.4;
+          this.ultType === 'cryo_scissor'
+            ? 7.4
+            : this.ultType === 'arc_convergence'
+              ? 6.8
+              : this.ultType === 'ion_tempest'
+                ? 8.5
+                : this.ultType === 'crimson_storm'
+                  ? 6.2
+                  : 4.4;
 
         for (const e of enemies) {
           if (e.dead) continue;

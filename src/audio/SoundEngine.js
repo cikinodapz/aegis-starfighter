@@ -713,6 +713,30 @@ export class SoundEngine {
     this.playExplosion(true);
   }
 
+  playCryoScissor() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Crystalline sub-zero lock chime + sweeping scissor plasma discharge
+    [520, 780, 1170].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq * 1.35, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.55, now + 0.55);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.075, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.64);
+    });
+
+    this._playNoiseBurst(0.68, 'bandpass', 700, 4200, 0.28);
+    this.playExplosion(true);
+  }
+
   /**
    * AETHER ARC-LANCE Ultimate: capacitor bank charge sweep, electric crackle,
    * then the resonant cyan-beam discharge boom of the Tri-Beam Hyper-Rail Convergence.

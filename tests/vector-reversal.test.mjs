@@ -31,7 +31,11 @@ test('counterfire converts each catch once and caps shield gain without forcing 
   const weapons = new WeaponSystem(scene, sound, vfx);
   const enemies = new EnemyManager(scene, sound, vfx);
   const player = new Vector3(0, 0, 8);
-  weapons.reset(getShipById('noctis'));
+  const noctisReversal = {
+    ...getShipById('noctis'),
+    ultimate: { ...getShipById('noctis').ultimate, duration: VECTOR_REVERSAL.duration, type: VECTOR_REVERSAL.type }
+  };
+  weapons.reset(noctisReversal);
   weapons.activateUltimate(player, [], null, 'low', true);
 
   weapons.update(.1, .1, player, false, []);
