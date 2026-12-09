@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CinematicCamera } from './CinematicCamera.js';
+import { SectorEnvironmentManager } from './environment/SectorEnvironmentManager.js';
 import { getShipById } from '../data/ships.js';
 import { getSectorById, SECTORS, ENDLESS_THEME, generateEndlessWave, getEndlessBoss } from '../data/levels.js';
 import { buildPlayerShipMesh, buildPickupMesh } from './ShipBuilder.js';
@@ -73,6 +74,7 @@ export class GameEngine {
 
     // Subsystems
     this.vfx = new VFXManager(this.scene);
+    this.sectorEnvironment = new SectorEnvironmentManager(this.scene);
     this.weapons = new WeaponSystem(this.scene, this.sound, this.vfx);
     this.enemies = new EnemyManager(this.scene, this.sound, this.vfx);
     this.input = new InputManager(this.canvas);
@@ -186,6 +188,7 @@ export class GameEngine {
     this.renderer.setSize(w, h);
     if (this.mode === 'hangar') this.hangarViewWidth = this.hangarViewport.clientWidth;
     if (this.mode === 'playing' || this.mode === 'paused') this._updateCombatCamera(0, true);
+    this._refreshEnvironmentQuality();
   }
 
   applySettings(settings) {
@@ -200,6 +203,26 @@ export class GameEngine {
           : Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(pr);
     this.vfx.setGraphicsQuality(settings.graphics);
+    this._refreshEnvironmentQuality();
+  }
+
+  _compactEnvironment() { return this.isPortrait || window.innerWidth <= 820; }
+
+  _refreshEnvironmentQuality() {
+    if (!this.sectorEnvironment.active) return;
+    this.sectorEnvironment.setQuality(this.settings?.graphics, this._compactEnvironment());
+    this._updateSectorEnvironment(0);
+  }
+
+  _updateSectorEnvironment(dt) {
+    this.sectorEnvironment.update(dt, this.waveIndex, this.bossWarningTimer > 0 || this.bossSpawned,
+      this.isPortrait, this.reducedMotion.matches, this.enemies.boss?.mesh.position);
+  }
+
+  _clearSectorEnvironment() {
+    if (!this.sectorEnvironment.active) return;
+    this.sectorEnvironment.dispose();
+    this.vfx.setCinematicAmbient(false);
   }
 
   setCombatCamera(mode) {
@@ -302,6 +325,7 @@ export class GameEngine {
   }
 
   enterPreview(shipId, sectorId = 1) {
+    this._clearSectorEnvironment();
     this.mode = 'preview';
     this.enemies.clearAll();
     this._clearPickups();
@@ -316,6 +340,7 @@ export class GameEngine {
   }
 
   enterHangar(shipId) {
+    this._clearSectorEnvironment();
     this.mode = 'hangar';
     this.hangarViewWidth = this.hangarViewport.clientWidth;
     this.enemies.clearAll();
@@ -329,15 +354,19 @@ export class GameEngine {
     this.sound.setBGMMode('menu');
   }
 
-  startSector(sectorId, saveData) {
+  startSector(sectorId, saveData, { cinematicEnvironment = false } = {}) {
     this._resetRunState(saveData);
     this.isEndless = false;
     this.currentSector = getSectorById(sectorId);
     this.currentDifficulty = this.currentSector.difficulty;
+    const loaded = cinematicEnvironment && this.currentSector.id === 1 && this.sectorEnvironment.load(this.currentSector.id, true,
+      this.settings?.graphics, this._compactEnvironment());
+    this.vfx.setCinematicAmbient(loaded);
     this._applySectorTheme(this.currentSector.theme);
 
     this.waveIndex = 0;
     this.waveTimer = this.currentSector.waves[0]?.delay || 1.2;
+    this._updateSectorEnvironment(0);
 
     this.mode = 'playing';
     this._updateCombatCamera(0, true);
@@ -377,6 +406,7 @@ export class GameEngine {
   }
 
   _resetRunState(saveData) {
+    this._clearSectorEnvironment();
     this.saveData = saveData;
     this.settings = saveData.settings;
     this.applySettings(saveData.settings);
@@ -712,7 +742,7 @@ export class GameEngine {
 
   _updatePlaying(dt) {
     const warp = this.weapons.ultActive && !this.weapons.vectorReversal ? 1.85 : 1.0;
-    this.vfx.update(dt, warp);
+    this.vfx.update(dt, warp, this.sectorEnvironment.active?.activity);
 
     // 1. Player Movement (WASD / Arrow keys + optional Touch/Mouse follow)
     const move = this.input.getMoveVector();
@@ -838,6 +868,7 @@ export class GameEngine {
 
     // 4. Wave & Boss Spawning
     this._updateWaveProgression(dt);
+    this._updateSectorEnvironment(dt);
 
     // 5. Enemies Update
     this.enemies.update(dt, this.playerPos, this.currentDifficulty);
@@ -1482,6 +1513,7 @@ export class GameEngine {
 
   _completeSector() {
     this.mode = 'victory';
+    this._clearSectorEnvironment();
     this.weapons.clearPhantom();
     this.weapons.clearVectorReversal();
     this._updateCombatCamera(0, true);
@@ -1502,6 +1534,7 @@ export class GameEngine {
 
   _triggerGameOver() {
     this.mode = 'gameover';
+    this._clearSectorEnvironment();
     this.weapons.clearPhantom();
     this.weapons.clearVectorReversal();
     this._updateCombatCamera(0, true);

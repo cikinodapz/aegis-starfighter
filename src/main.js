@@ -8,6 +8,8 @@ import { HANGAR_UPGRADES, getUpgradeCost } from './data/upgrades.js';
 import { SECTORS } from './data/levels.js';
 import { SHIPS } from './data/ships.js';
 
+const params = new URLSearchParams(window.location.search);
+const cinematicEnvironment = params.get('env') === 'cinematic';
 let saveData = Storage.load();
 const sound = new SoundEngine();
 sound.applySettings(saveData.settings);
@@ -273,7 +275,7 @@ function startSector(sectorId) {
   ui.setPauseVisible(false);
   ui.clearFloats();
   ui.showScreen('hud');
-  engine.startSector(sectorId, saveData);
+  engine.startSector(sectorId, saveData, { cinematicEnvironment });
   Telemetry.track('game_start', {
     shipId: saveData.selectedShipId,
     sectorId
@@ -306,7 +308,7 @@ function startEndless() {
 }
 
 // Boot into live 3D Title Preview & log page visit!
-const urlShip = new URLSearchParams(window.location.search).get('ship');
+const urlShip = params.get('ship');
 if (SHIPS.some((ship) => ship.unlocked && ship.id === urlShip)) {
   saveData.selectedShipId = urlShip;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ORBITAL_SPEED } from './environment/EnvironmentConfig.js';
 import { buildAsteroidMesh } from './ShipBuilder.js';
 
 function makeGlowTexture(colorHex) {
@@ -36,6 +37,7 @@ export class VFXManager {
     this.asteroids = [];
     this.starPoints = null;
     this.starSpeed = 1.0;
+    this.cinematicAmbient = false;
     this.shakeIntensity = 0;
     this.graphicsQuality = 'high';
 
@@ -48,6 +50,15 @@ export class VFXManager {
 
   setGraphicsQuality(quality) {
     this.graphicsQuality = quality || 'high';
+  }
+
+  setCinematicAmbient(enabled) {
+    if (this.cinematicAmbient === enabled) return;
+    this.cinematicAmbient = enabled;
+    this.starPoints.material.size = enabled ? 0.25 : 0.42;
+    this.starPoints.material.opacity = enabled ? 0.46 : 0.9;
+    for (const s of this.nebulaSprites) s.material.opacity = s.userData.baseOpacity * (enabled ? 0.65 : 1);
+    if (!enabled) for (const ast of this.asteroids) ast.mesh.scale.setScalar(1);
   }
 
   _initStarfield() {
@@ -107,14 +118,16 @@ export class VFXManager {
 
     for (let i = 0; i < cloudCount; i++) {
       const usePrimary = i % 2 === 0;
+      const baseOpacity = 0.28 + Math.random() * 0.24;
       const mat = new THREE.SpriteMaterial({
         map: usePrimary ? tex1 : tex2,
         transparent: true,
-        opacity: 0.28 + Math.random() * 0.24,
+        opacity: baseOpacity * (this.cinematicAmbient ? 0.65 : 1),
         blending: THREE.AdditiveBlending,
         depthWrite: false
       });
       const sprite = new THREE.Sprite(mat);
+      sprite.userData.baseOpacity = baseOpacity;
       const scale = 32 + Math.random() * 46;
       sprite.scale.set(scale, scale, 1);
       sprite.position.set(
@@ -306,13 +319,16 @@ export class VFXManager {
     });
   }
 
-  update(dt, warpFactor = 1.0) {
+  update(dt, warpFactor = 1.0, ambientActivity = 1) {
+    const cinematic = this.cinematicAmbient;
     if (this.starPoints) {
       const pos = this.starPoints.geometry.attributes.position;
-      const moveZ = 34 * this.starSpeed * warpFactor * dt;
+      const moveZ = 34 * this.starSpeed * (cinematic ? ORBITAL_SPEED.stars : warpFactor) * dt;
       for (let i = 0; i < pos.count; i++) {
         let z = pos.getZ(i) + moveZ;
-        if (z > 48) {
+        if (cinematic) {
+          if (z > 72) z -= 252;
+        } else if (z > 48) {
           z = -142;
           pos.setX(i, (Math.random() - 0.5) * 160);
         }
@@ -322,18 +338,28 @@ export class VFXManager {
     }
 
     for (const s of this.nebulaSprites) {
-      s.position.z += s.userData.speed * warpFactor * dt;
-      if (s.position.z > 45) {
+      s.position.z += s.userData.speed * (cinematic ? ORBITAL_SPEED.nebula : warpFactor) * dt;
+      if (cinematic) {
+        if (s.position.z > 87) s.position.z -= 270;
+        // Large soft sprites fade out before either camera can see their wrap.
+        const edge = THREE.MathUtils.smoothstep(s.position.z, -183, -143) * (1 - THREE.MathUtils.smoothstep(s.position.z, 24, 64));
+        s.material.opacity = s.userData.baseOpacity * 0.65 * edge;
+      } else if (s.position.z > 45) {
         s.position.z = -115;
         s.position.x = (Math.random() - 0.5) * 90;
       }
     }
 
+    const asteroidScale = 0.34 + 0.51 * ambientActivity;
     for (const ast of this.asteroids) {
-      ast.mesh.position.z += ast.speed * warpFactor * dt;
+      ast.mesh.position.z += ast.speed * (cinematic ? 1 : warpFactor) * dt;
       ast.mesh.rotation.x += ast.rotX * dt;
       ast.mesh.rotation.y += ast.rotY * dt;
-      if (ast.mesh.position.z > 36) {
+      if (cinematic) {
+        if (ast.mesh.position.z > 69) ast.mesh.position.z -= 213;
+        const edge = THREE.MathUtils.smoothstep(ast.mesh.position.z, -144, -120) * (1 - THREE.MathUtils.smoothstep(ast.mesh.position.z, 50, 69));
+        ast.mesh.scale.setScalar(edge * asteroidScale);
+      } else if (ast.mesh.position.z > 36) {
         ast.mesh.position.z = -105;
         ast.mesh.position.x = (Math.random() - 0.5) * 68;
       }
