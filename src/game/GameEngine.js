@@ -671,12 +671,12 @@ export class GameEngine {
     // Heroic angled 3/4 preview camera — centered nicely in the open space window on portrait phones!
     if (this.shipDef.id === 'noctis') {
       // Keep the nose, smoked canopy and swept outboard blades in the same shot.
-      const angle = .57 + Math.sin(this.elapsed * .32) * .11;
-      const radius = this.isPortrait ? Math.max(12.0, 6.4 / this.camera.aspect) : 12.6;
-      this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + radius * .67, targetZ - Math.cos(angle) * radius);
+      const angle = 0.56 + Math.sin(this.elapsed * 0.32) * 0.11;
+      const radius = this.isPortrait ? Math.max(9.6, 5.1 / this.camera.aspect) : 9.8;
+      this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + radius * 0.52, targetZ - Math.cos(angle) * radius);
       this.camera.lookAt(targetX, targetY, targetZ);
-      this.camera.rotateX(this.isPortrait ? -.14 : -.045);
-      this.camera.rotateY(Math.atan((this.isPortrait ? -.066 : .15) * this.camera.aspect));
+      this.camera.rotateX(this.isPortrait ? -0.14 : -0.04);
+      this.camera.rotateY(Math.atan((this.isPortrait ? -0.066 : 0.15) * this.camera.aspect));
     } else if (this.shipDef.id === 'lumina') {
       // Keep Lyra and the near induction rim in view instead of following the exhaust.
       const angle = 0.76 + Math.sin(this.elapsed * 0.32) * 0.14;
@@ -731,13 +731,17 @@ export class GameEngine {
 
     // Frame the turntable itself, not the full canvas behind the side panels.
     const tanFov = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    const aspect = (this.hangarViewWidth || window.innerWidth) / window.innerHeight;
-    const halfSpan = this.shipDef.id === 'noctis' ? (this.isPortrait ? 5.32 : 4.45)
-      : this.shipDef.id === 'lumina' ? 4.45 : this.shipDef.id === 'aether' ? 4.05 : 3.85;
-    const distance = Math.max(8.2, halfSpan / (aspect * tanFov));
-    this.camera.position.set(0, distance * 0.38, distance);
-    this.camera.lookAt(0, 0.1, 0);
-    if (this.isPortrait) this.camera.rotateX(-Math.atan(tanFov * 0.42));
+    const viewW = this.hangarViewport?.clientWidth || window.innerWidth;
+    const aspect = Math.max(0.4, viewW / Math.max(1, window.innerHeight));
+    const halfSpan = this.shipDef.id === 'lumina' ? 4.55
+      : this.shipDef.id === 'noctis' ? 4.45
+      : this.shipDef.id === 'aether' ? 4.35 : 4.15;
+    const horizDist = (halfSpan * 1.16) / (aspect * tanFov);
+    const vertDist = (halfSpan * 0.85) / tanFov;
+    const distance = Math.max(this.isPortrait ? 9.8 : 11.4, horizDist, vertDist);
+    this.camera.position.set(0, distance * 0.36, distance);
+    this.camera.lookAt(0, this.isPortrait ? 0.05 : -0.45, 0);
+    if (this.isPortrait) this.camera.rotateX(-Math.atan(tanFov * 0.44));
   }
 
   _updatePlaying(dt) {

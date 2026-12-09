@@ -1,885 +1,957 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { loft } from './ShipGeometry.js';
+import { airfoilWing, loft } from './ShipGeometry.js';
 
-const vec = ([x, y, z]) => new THREE.Vector3(x, y, z);
-const spline = (points) => new THREE.CatmullRomCurve3(points.map(vec));
 const TAU = 2 * Math.PI;
+const vec = (x, y, z) => new THREE.Vector3(x, y, z);
+const curve = (points) => new THREE.CatmullRomCurve3(points.map(([x, y, z]) => vec(x, y, z)));
+
+let cachedCarbonTexture = null;
+function getCarbonTwillTexture() {
+  if (cachedCarbonTexture) return cachedCarbonTexture;
+  if (typeof document === 'undefined') return null;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#4f5b66';
+  ctx.fillRect(0, 0, size, size);
+
+  // 2x2 diagonal twill carbon-fiber weave (rich gunmetal-graphite contrast)
+  const cell = 8;
+  for (let y = 0; y < size; y += cell) {
+    for (let x = 0; x < size; x += cell) {
+      const ix = (x / cell) | 0;
+      const iy = (y / cell) | 0;
+      const phase = (ix + iy) % 4;
+      const shade = phase < 2 ? 98 : 66;
+      ctx.fillStyle = `rgb(${shade}, ${shade + 7}, ${shade + 14})`;
+      ctx.fillRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
+      ctx.fillStyle = phase < 2 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x + 1, y + 1, cell - 2, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedCarbonTexture = tex;
+  return tex;
+}
 
 function surface(vertices, indices) {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+function tint(geometry, hex) {
+  const count = geometry.attributes.position.count;
+  const color = new THREE.Color(hex);
+  const rgb = new Float32Array(count * 3);
+  for (let i = 0; i < rgb.length; i += 3) color.toArray(rgb, i);
+  geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
   return geometry;
 }
 
-// Crown, chine and folded underside share longitudinal rails. Pinching the rails
-// together at their ends gives the plates sharp tips without cone-shaped caps.
-function blade(inner, outer, crown, thickness) {
-  const left = spline(inner),
-    right = spline(outer);
-  const vertices = [],
-    indices = [];
+function mirrorGeo(geo, side) {
+  if (side >= 0) return geo;
+  geo.scale(-1, 1, 1);
+  if (geo.index) {
+    const arr = geo.index.array;
+    for (let i = 0; i < arr.length; i += 3) [arr[i + 1], arr[i + 2]] = [arr[i + 2], arr[i + 1]];
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Smooth beveled blade/plate spanning between inner and outer spline rails.
+function sculptedPlate(innerPts, outerPts, crown = 0.06, thickness = 0.05) {
+  const left = curve(innerPts);
+  const right = curve(outerPts);
   const profile = [
-    [0, 0],
-    [0.12, 0.4],
-    [0.35, 0.87],
-    [0.56, 1],
-    [0.73, 0.81],
-    [0.89, 0.43],
-    [1, 0],
-    [0.95, -0.43],
-    [0.6, -1],
-    [0.1, -0.68]
+    [0.0, 0.0],
+    [0.14, 0.48],
+    [0.36, 0.88],
+    [0.56, 1.0],
+    [0.75, 0.8],
+    [0.9, 0.42],
+    [1.0, 0.0],
+    [0.93, -0.45],
+    [0.58, -1.0],
+    [0.12, -0.65]
   ];
-  const count = profile.length,
-    steps = Math.max(9, (inner.length - 1) * 3);
+  const count = profile.length;
+  const steps = Math.max(10, (innerPts.length - 1) * 4);
+  const vertices = [];
+  const uvs = [];
+  const indices = [];
+
   for (let i = 0; i <= steps; i++) {
-    const a = left.getPoint(i / steps),
-      b = right.getPoint(i / steps);
-    const taper = Math.min(1, a.distanceTo(b) * 2.5);
+    const t = i / steps;
+    const a = left.getPoint(t);
+    const b = right.getPoint(t);
+    const taper = Math.min(1, a.distanceTo(b) * 2.6);
     for (let j = 0; j < count; j++) {
       const [u, h] = profile[j];
       const p = a.clone().lerp(b, u);
       vertices.push(p.x, p.y + taper * h * (h > 0 ? crown : thickness), p.z);
+      uvs.push(u * 0.6 + p.x * 0.15, p.z * 0.18);
       if (i === steps) continue;
-      const k = i * count + j,
-        n = i * count + ((j + 1) % count);
+      const k = i * count + j;
+      const n = i * count + ((j + 1) % count);
       indices.push(k, k + count, n, n, k + count, n + count);
     }
   }
   for (let j = 1; j < count - 1; j++) {
     indices.push(0, j, j + 1, steps * count, steps * count + j + 1, steps * count + j);
   }
-  // Wing webs run spanwise; cowls run fore to aft. Keep both crowns facing up.
   const across = right.getPoint(0.5).sub(left.getPoint(0.5));
   if (left.getTangent(0.5).cross(across).y < 0) {
     for (let i = 0; i < indices.length; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
   }
-  return surface(vertices, indices);
+  const g = surface(vertices, indices);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return g;
 }
 
-function piping(points, radius) {
-  return new THREE.TubeGeometry(spline(points), (points.length - 1) * 6, radius, 6, false);
+// Four-strip hard-chined strake for crisp hypercar hood creases & tail blades.
+// rows = [z, ix, iy, cx, cy, ox, oy]
+function chinedStrake(side, rows) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (let edge = 0; edge < 4; edge++) {
+    const strip = positions.length / 3;
+    for (let i = 0; i < rows.length; i++) {
+      const [z, ix, iy, cx, cy, ox, oy] = rows[i];
+      const lipY = Math.min(iy, oy) - Math.min(0.08, Math.max(0.015, (ox - ix) * 0.22));
+      const section = [
+        [ix, iy],
+        [cx, cy],
+        [ox, oy],
+        [cx, lipY]
+      ];
+      const [ax, ay] = section[edge];
+      const [bx, by] = section[(edge + 1) % 4];
+      positions.push(side * ax, ay, z, side * bx, by, z);
+      uvs.push(ax * 0.22, z * 0.2, bx * 0.22, z * 0.2);
+      if (i === 0) continue;
+      const a = strip + (i - 1) * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      if (side > 0) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
+    }
+  }
+  const g = surface(positions, indices);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return g;
 }
 
-// Sections follow the same rounded polygon. Its forward rim is raked back at
-// the brow so the open duct and its vanes can be read from the tactical camera.
-const ductOutline = [
-  [-0.96, -0.86],
-  [-0.68, -0.98],
-  [0.34, -0.96],
-  [0.5, -0.79],
-  [1.08, 0.77],
-  [0.82, 1.0],
-  [-0.68, 0.6],
-  [-1.05, 0.31]
+// Assign clean planar/cylindrical UVs to lofted carbon parts so twill weave never stretches.
+function applyHullUVs(geo) {
+  const pos = geo.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    uvs[i * 2] = (x + y * 0.45) * 0.24;
+    uvs[i * 2 + 1] = z * 0.22;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geo;
+}
+
+function tube(points, radius, radialSegs = 7) {
+  return new THREE.TubeGeometry(curve(points), Math.max(8, (points.length - 1) * 6), radius, radialSegs, false);
+}
+
+// Angular beveled front intake ring (matches the swept chevron intakes of ship_noctis.jpg)
+const INTAKE_OUTLINE = [
+  [-0.95, -0.85],
+  [-0.58, -0.98],
+  [0.42, -0.96],
+  [0.64, -0.74],
+  [1.06, 0.72],
+  [0.72, 1.0],
+  [-0.64, 0.64],
+  [-1.02, 0.24]
 ];
-function ductRing([x, y, z, w, h, rake]) {
-  const corners = ductOutline.map(([u, v]) => vec([x + u * w, y + v * h, z + v * rake + u * 0.055]));
+
+function intakeRing([x, y, z, w, h, rake]) {
+  const corners = INTAKE_OUTLINE.map(([u, v]) => vec(x + u * w, y + v * h, z + v * rake + u * 0.08));
   return corners.flatMap((p, i) => {
-    const prev = corners[(i + corners.length - 1) % corners.length],
-      next = corners[(i + 1) % corners.length];
-    return new THREE.QuadraticBezierCurve3(p.clone().lerp(prev, 0.13), p, p.clone().lerp(next, 0.13)).getPoints(4);
+    const prev = corners[(i + corners.length - 1) % corners.length];
+    const next = corners[(i + 1) % corners.length];
+    return new THREE.QuadraticBezierCurve3(p.clone().lerp(prev, 0.16), p, p.clone().lerp(next, 0.16)).getPoints(3);
   });
 }
-function ductSkin(rows, inward = false) {
-  const rings = rows.map(ductRing),
-    vertices = [],
-    indices = [];
+
+function intakeSkin(rows, inward = false) {
+  const rings = rows.map(intakeRing);
+  const vertices = [];
+  const uvs = [];
+  const indices = [];
   const n = rings[0].length;
-  rings.forEach((ring, i) =>
+  rings.forEach((ring, i) => {
     ring.forEach((p, j) => {
       vertices.push(p.x, p.y, p.z);
+      uvs.push(j / n, p.z * 0.22);
       if (i + 1 === rings.length) return;
-      const a = i * n + j,
-        b = i * n + ((j + 1) % n);
+      const a = i * n + j;
+      const b = i * n + ((j + 1) % n);
       if (inward) indices.push(a, a + n, b, b, a + n, b + n);
       else indices.push(a, b, a + n, b, b + n, a + n);
-    })
-  );
-  return surface(vertices, indices);
-}
-
-// A folded cheek with a recessed side inlet. The lower-forward corner of the
-// cheek is the chin splitter; the upper-aft corner lifts clear of the wing root.
-function cheekVent() {
-  const outline = [
-    [1.72, -0.48, -4.46],
-    [1.91, -0.25, -3.91],
-    [2.1, 0.065, -3.18],
-    [2.18, 0.18, -2.48],
-    [2.23, 0.23, -1.85],
-    [2.22, 0.3, -1.34],
-    [2.15, -0.01, -1.82],
-    [2.08, -0.22, -2.36],
-    [1.93, -0.35, -3.23]
-  ];
-  const aperture = [
-    [1.91, -0.28, -3.68],
-    [2.01, -0.17, -3.47],
-    [2.105, -0.03, -3.08],
-    [2.16, 0.07, -2.53],
-    [2.2, 0.13, -2.03],
-    [2.2, 0.145, -1.95],
-    [2.16, 0.008, -2.17],
-    [2.085, -0.14, -2.61],
-    [2.0, -0.235, -3.16]
-  ];
-  function strip(first, second) {
-    const vertices = [...first, ...second].flat(),
-      indices = [];
-    const n = first.length;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      indices.push(i, j, n + i, j, n + j, n + i);
-    }
-    return surface(vertices, indices);
-  }
-  const well = aperture.map(([x, y, z]) => [x - 0.082, y, z + 0.035]);
-  const innerEdge = outline.map(([x, y, z]) => [x - 0.13, y + 0.008, z + 0.018]);
-  const cap = [];
-  for (let i = 1; i < well.length - 1; i++) cap.push(0, i, i + 1);
-  return [strip(outline, aperture), strip(aperture, well), surface(well.flat(), cap), strip(innerEdge, outline)];
-}
-
-function coachwork(glass = false) {
-  const material = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
-    metalness: glass ? 0.25 : 0.61,
-    roughness: glass ? 0.17 : 0.36,
-    clearcoat: glass ? 0.84 : 0.5,
-    clearcoatRoughness: glass ? 0.16 : 0.34
+    });
   });
-  material.customProgramCacheKey = () => (glass ? 'noctis-glass-v2' : 'noctis-twill-v2');
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPanel;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPanel=position;');
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <common>',
-      '#include <common>\nvarying vec3 vPanel;'
-    );
-    if (!glass)
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
-      #include <color_fragment>
-      vec2 thread = vec2(vPanel.x + vPanel.z, vPanel.x - vPanel.z + .5*vPanel.y)*72.;
-      vec2 pixel = fwidth(thread);
-      float visible = 1. - smoothstep(.55, 3.1, max(pixel.x, pixel.y));
-      diffuseColor.rgb *= 1. + visible * .065 * sin(thread.x) * cos(thread.y*.5);
-    `
-      );
-    // Broad world-space reflection cards keep the different sheet angles visible in dark sectors.
+  const g = surface(vertices, indices);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return g;
+}
+
+function makeCarbonMaterial() {
+  const tex = getCarbonTwillTexture();
+  const mat = new THREE.MeshPhysicalMaterial({
+    map: tex,
+    vertexColors: true,
+    metalness: 0.58,
+    roughness: 0.34,
+    clearcoat: 0.68,
+    clearcoatRoughness: 0.22,
+    emissive: 0x0f5c82,
+    emissiveIntensity: 0
+  });
+  mat.customProgramCacheKey = () => 'noctis-carbon-v3';
+  mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
       vec3 r = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
-      float sky = smoothstep(-.25,.85,r.y);
-      float warm = pow(max(0.,dot(r,normalize(vec3(-.68,.65,-.36)))), 4.);
-      float strip = exp(-9.*abs(r.y + .29*r.x - .31)) * smoothstep(-.4,.65,r.z);
-      float fresnel = pow(1.-clamp(dot(normalize(vViewPosition),normal),0.,1.), 3.);
-      ${
-        glass
-          ? `outgoingLight = .34*diffuseColor.rgb + vec3(.004,.006,.010) + vec3(.015,.022,.030)*sky + vec3(.092,.073,.060)*warm +
-                         vec3(.014,.022,.030)*strip + .040*fresnel;`
-          : `outgoingLight += diffuseColor.rgb*(.045 + .16*sky) + vec3(.10,.085,.068)*warm +
-                         vec3(.034,.045,.052)*strip + vec3(.014,.021,.025)*fresnel;`
-      }
+      float sky = smoothstep(-0.2, 0.85, r.y);
+      float warm = pow(max(0.0, dot(r, normalize(vec3(-0.62, 0.68, -0.35)))), 4.0);
+      float specBand = exp(-8.5 * abs(r.y + 0.28 * r.x - 0.34)) * smoothstep(-0.4, 0.7, r.z);
+      float fresnel = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+      outgoingLight += diffuseColor.rgb * (0.06 + 0.18 * sky)
+        + vec3(0.11, 0.095, 0.075) * warm
+        + vec3(0.045, 0.065, 0.085) * specBand
+        + vec3(0.02, 0.04, 0.055) * fresnel;
       #include <opaque_fragment>
-    `
+      `
     );
   };
-  return material;
+  return mat;
 }
 
-const fuselage = [
-  [-4.55, 0, 0.36, -0.09, 0.075, 0.1, 0.52],
-  [-4.38, 0, 0.57, -0.068, 0.135, 0.15, 0.56],
-  [-3.83, 0, 0.81, -0.012, 0.22, 0.24, 0.64],
-  [-3.1, 0, 1.1, 0.045, 0.31, 0.3, 0.73],
-  [-2.05, 0, 1.34, 0.1, 0.38, 0.37, 0.78],
-  [-0.8, 0, 1.51, 0.13, 0.4, 0.405, 0.84],
-  [0.4, 0, 1.44, 0.15, 0.43, 0.42, 0.87],
-  [1.51, 0, 1.18, 0.15, 0.43, 0.37, 0.86],
-  [2.48, 0, 0.87, 0.11, 0.32, 0.32, 0.76],
-  [3.25, 0, 0.57, 0.05, 0.23, 0.26, 0.7],
-  [3.63, 0, 0.29, 0.014, 0.135, 0.14, 0.61]
-];
-const windshield = [
-  [-2.75, 0, 0.18, 0.334, 0.055, 0.02],
-  [-2.57, 0, 0.5, 0.353, 0.17, 0.02],
-  [-2.11, 0, 0.8, 0.378, 0.34, 0.02],
-  [-1.35, 0, 0.965, 0.4, 0.49, 0.02],
-  [-0.38, 0, 1.015, 0.44, 0.582, 0.02],
-  [0.53, 0, 0.9, 0.47, 0.54, 0.02],
-  [1.28, 0, 0.7, 0.475, 0.41, 0.02],
-  [1.92, 0, 0.45, 0.45, 0.24, 0.02],
-  [2.31, 0, 0.13, 0.395, 0.07, 0.02]
-];
-
-// Cut a swept seam across the loft, keeping its section normals continuous into the rear roof.
-function cockpitPanels() {
-  const sides = 42;
-  const shell = loft(
-    windshield.map(([z, x, w, y, h]) => [z, x, w, y, h * 0.88, 0.02]),
-    sides,
-    true
-  );
-  const steps = (windshield.length - 1) * 3;
-  const pos = shell.attributes.position,
-    norm = shell.attributes.normal;
-  const panels = [[], []],
-    normals = [[], []],
-    indices = [],
-    glassUV = [];
-  // Near sill, crown and far sill on the smoked glass in the supplied concept.
-  const near = spline([
-    [391, 600, 0],
-    [422, 593, 0],
-    [481, 570, 0],
-    [549, 541, 0],
-    [610, 512, 0],
-    [626, 477, 0]
-  ]);
-  const center = spline([
-    [384, 594, 0],
-    [398, 551, 0],
-    [448, 513, 0],
-    [500, 488, 0],
-    [554, 472, 0],
-    [605, 462, 0]
-  ]);
-  const far = spline([
-    [383, 587, 0],
-    [399, 529, 0],
-    [432, 490, 0],
-    [474, 467, 0],
-    [523, 454, 0],
-    [563, 454, 0]
-  ]);
-  for (let j = 0; j <= sides; j++) {
-    const shoulder = Math.abs(Math.cos((Math.PI * j) / sides));
-    const cut = 0.686 - 0.115 * Math.pow(shoulder, 3);
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps;
-      const widthFraction = Math.cos((Math.PI * j) / sides);
-      const pixel = center.getPoint(t).lerp((widthFraction < 0 ? near : far).getPoint(t), Math.abs(widthFraction));
-      glassUV.push(pixel.x / 1100, 1 - pixel.y / 1140);
-      for (let panel = 0; panel < 2; panel++) {
-        const u = (panel === 0 ? t * cut : cut + t * (1 - cut)) * steps;
-        const i = j * (steps + 1) + Math.min(steps - 1, Math.floor(u));
-        const f = u - Math.min(steps - 1, Math.floor(u));
-        const p = new THREE.Vector3()
-          .fromBufferAttribute(pos, i)
-          .lerp(new THREE.Vector3().fromBufferAttribute(pos, i + 1), f);
-        const n = new THREE.Vector3()
-          .fromBufferAttribute(norm, i)
-          .lerp(new THREE.Vector3().fromBufferAttribute(norm, i + 1), f)
-          .normalize();
-        if (panel === 1) p.addScaledVector(n, 0.013);
-        panels[panel].push(...p.toArray());
-        normals[panel].push(...n.toArray());
-      }
-      if (j < sides && k < steps) {
-        const a = j * (steps + 1) + k,
-          b = a + steps + 1;
-        indices.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-    }
-  }
-  shell.dispose();
-  return panels.map((coordinates, i) => {
-    const g = surface(coordinates, indices);
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals[i], 3));
-    if (i === 0) g.setAttribute('uv', new THREE.Float32BufferAttribute(glassUV, 2));
-    return g;
+function makeSmokedCanopyMaterial() {
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0x161d26,
+    metalness: 0.25,
+    roughness: 0.11,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.08,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: true
   });
+  mat.customProgramCacheKey = () => 'noctis-canopy-v3';
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      vec3 r = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+      float sunGlint = pow(max(0.0, dot(r, normalize(vec3(-0.55, 0.78, -0.22)))), 14.0);
+      float horizon = exp(-10.0 * abs(r.y - 0.35 + 0.22 * r.x));
+      float fresnel = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 2.5);
+      outgoingLight += vec3(0.42, 0.36, 0.28) * sunGlint
+        + vec3(0.08, 0.14, 0.20) * horizon
+        + vec3(0.06, 0.14, 0.22) * fresnel;
+      #include <opaque_fragment>
+      `
+    );
+  };
+  return mat;
 }
 
-// UV rails follow the carbon panels on the supplied 1100 x 1140 concept sheet.
-// Only panel interiors are sampled. Both sides of the physical mesh use the same layup.
-const bonnetUV = [
-  [-4.55, 0.4, 223, 780, 275, 770],
-  [-3.7, 0.84, 261, 744, 315, 714],
-  [-2.4, 1.22, 340, 644, 402, 609],
-  [-1.25, 1.48, 399, 608, 484, 579],
-  [0.55, 1.43, 535, 540, 616, 512],
-  [1.65, 1.17, 600, 455, 666, 447],
-  [3.63, 0.29, 647, 432, 688, 415]
-];
-const cowlUV = [
-  [-4.35, 0.68, 333, 755, 459, 719],
-  [-3.78, 0.68, 352, 737, 482, 708],
-  [-3.12, 0.71, 391, 708, 522, 688],
-  [-2.43, 0.73, 444, 664, 566, 655],
-  [-1.84, 0.65, 486, 642, 588, 632],
-  [-0.55, 0.31, 556, 606, 602, 602],
-  [0.2, 0.12, 588, 603, 603, 600]
-];
-let panelTexture = null;
-function getPanelTexture() {
-  if (!panelTexture && typeof document !== 'undefined') {
-    panelTexture = new THREE.TextureLoader().load('./assets/ship_noctis.jpg');
-    panelTexture.colorSpace = THREE.SRGBColorSpace;
-  }
-  return panelTexture;
-}
-function layup(geometry, rails, center, paired) {
-  const position = geometry.attributes.position,
-    uv = [];
-  for (let i = 0; i < position.count; i++) {
-    const z = position.getZ(i);
-    let j = 0;
-    while (j < rails.length - 2 && z > rails[j + 1][0]) j++;
-    const a = rails[j],
-      b = rails[j + 1],
-      t = THREE.MathUtils.clamp((z - a[0]) / (b[0] - a[0]), 0, 1);
-    const value = (k) => THREE.MathUtils.lerp(a[k], b[k], t);
-    const x = (position.getX(i) - center) / value(1);
-    const u = THREE.MathUtils.clamp(paired ? (x + 1) * 0.5 : Math.abs(x), 0, 1);
-    uv.push(THREE.MathUtils.lerp(value(2), value(4), u) / 1100, 1 - THREE.MathUtils.lerp(value(3), value(5), u) / 1140);
-  }
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  return geometry;
-}
-
-function exhaustMaterial() {
+function makeCryoPlumeMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, drive: { value: 1 } },
+    uniforms: {
+      time: { value: 0 },
+      throttle: { value: 0.35 },
+      ult: { value: 0 }
+    },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
-    vertexShader: `varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec2 vUv; uniform float time,drive;
-      void main(){
-        float d=vUv.y;
-        float axis=(vUv.x-.5)/(.30+.12*sin(d*3.14));
-        axis += .05*d*sin(d*23.-time*8.);
-        float core=exp(-9.*axis*axis)*pow(1.-d,2.65);
-        float wake=exp(-3.7*axis*axis)*pow(1.-d,1.15);
-        float cells=1.+.14*cos(33.*d-time*4.)*(1.-d);
-        vec3 rgb=vec3(.09,.61,.81)*wake + vec3(.95,.99,1.)*core*cells;
-        gl_FragColor=vec4(rgb, .82*drive);
-      }`
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float time, throttle, ult;
+      void main() {
+        float d = vUv.y;
+        float spread = 0.24 + 0.22 * pow(d, 0.72);
+        float axis = (vUv.x - 0.5) / spread;
+        axis += 0.045 * d * sin(d * 20.0 - time * 14.0);
+        float core = exp(-10.5 * axis * axis) * pow(max(0.0, 1.0 - d), 2.1);
+        float sheath = exp(-3.8 * axis * axis) * pow(max(0.0, 1.0 - d), 1.15);
+        float vapor = exp(-1.7 * axis * axis) * pow(max(0.0, 1.0 - d), 0.85) * smoothstep(0.02, 0.32, d);
+        float shock = 1.0 + (0.28 + 0.22 * ult) * cos(32.0 * d - time * 16.0) * (1.0 - d);
+        vec3 cyanCol = mix(vec3(0.08, 0.68, 0.96), vec3(0.28, 0.88, 1.0), ult);
+        vec3 vaporCol = vec3(0.32, 0.56, 0.74);
+        vec3 rgb = vaporCol * vapor * 0.26 + cyanCol * sheath * (0.72 + 0.35 * throttle) + vec3(0.95, 0.99, 1.0) * core * shock;
+        float alpha = clamp((0.55 + 0.38 * throttle + 0.22 * ult) * (core + sheath * 0.75 + vapor * 0.35), 0.0, 1.0);
+        gl_FragColor = vec4(rgb, alpha);
+      }
+    `
   });
 }
 
 export function buildNoctisMesh() {
   const ship = new THREE.Group();
   ship.name = 'NOCTIS VEGA';
-  ship.scale.setScalar(0.86);
-  const alloy = coachwork(),
-    glass = coachwork(true);
-  glass.map = getPanelTexture();
-  const laminate = new THREE.MeshStandardMaterial({
-    map: glass.map,
-    vertexColors: true,
-    roughness: 0.44,
-    metalness: 0.35
-  });
-  const mechanical = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.43, roughness: 0.52 });
-  const light = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  const batches = new Map();
-  const jet = exhaustMaterial(),
-    streams = [];
-  const graphite = 0x343c41,
-    titanium = 0x727c80,
-    shadow = 0x161b20,
-    rubber = 0x090d11;
-  const red = 0x71252c,
-    ice = 0xe6ffff;
+  ship.scale.setScalar(0.84);
 
+  const carbonMat = makeCarbonMaterial();
+  const alloyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.72, roughness: 0.3 });
+  const crimsonMat = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    metalness: 0.52,
+    roughness: 0.28,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.22
+  });
+  const glassMat = makeSmokedCanopyMaterial();
+  const lampsMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+
+  const batches = new Map();
   function part(mat, hex, geo, side = 1) {
-    if (side < 0) {
-      geo.scale(-1, 1, 1);
-      const index = geo.index.array;
-      for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]];
-    }
-    if (mat !== laminate && mat !== glass) geo.deleteAttribute('uv');
-    const color = new THREE.Color(hex),
-      rgb = new Float32Array(geo.attributes.position.count * 3);
-    for (let i = 0; i < rgb.length; i += 3) color.toArray(rgb, i);
-    geo.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    mirrorGeo(geo, side);
+    if (mat !== carbonMat) geo.deleteAttribute('uv');
+    else if (!geo.attributes.uv) applyHullUVs(geo);
+    tint(geo, hex);
     if (!batches.has(mat)) batches.set(mat, []);
     batches.get(mat).push(geo);
   }
 
-  part(laminate, 0xd0d4d8, layup(loft(fuselage, 32), bonnetUV, 0, false));
-  part(
-    mechanical,
-    shadow,
-    loft(
-      fuselage.map(([z, x, w, y, top, btm, c]) => [z + 0.025, x, w * 0.97, y - 0.1, top * 0.59, btm * 1.13, c]),
-      28
-    )
-  );
-  part(
-    alloy,
-    0x3b444a,
-    loft(
-      windshield.map(([z, x, w, y, h]) => [z - 0.016, x, w + 0.045, y - 0.052, h * 0.84 - 0.028, 0.04]),
-      30,
-      true
-    )
-  );
-  const [windscreen, roof] = cockpitPanels();
-  part(glass, 0xdce5e8, windscreen);
-  part(laminate, 0x99a3a9, layup(roof, bonnetUV, 0, false));
+  // Palette tuned to ship_noctis.jpg + rear reference (luminous gunmetal-carbon)
+  const carbonDark = 0x76838f;
+  const carbonMid = 0xa2b0bc;
+  const carbonLight = 0xc6d3de;
+  const titanium = 0x82909c;
+  const gunmetal = 0x2c353d;
+  const voidBlack = 0x090c10;
+  const crimson = 0xa42230;
+  const crimsonDark = 0x7a1a25;
+  const iceWhite = 0xf4fdff;
+  const cryoCyan = 0x6beaff;
 
-  // Each cowl starts at an actual aperture. The outside flows into the rear shoulder;
-  // its inner wall converges on a dark compressor face inside the mouth.
-  const rim = [1.35, -0.03, -3.91, 0.655, 0.4, 0.39];
-  const back = [1.35, -0.03, -3.15, 0.465, 0.25, 0.19];
-  const jacket = [
-    rim,
-    [1.36, 0.015, -3.66, 0.67, 0.448, 0.33],
-    [1.38, 0.1, -3.16, 0.7, 0.52, 0.22],
-    [1.4, 0.17, -2.48, 0.72, 0.53, 0.1],
-    [1.44, 0.21, -1.84, 0.65, 0.43, 0.06],
-    [1.47, 0.22, -1.14, 0.48, 0.28, 0.04],
-    [1.51, 0.24, -0.45, 0.26, 0.15, 0.03],
-    [1.51, 0.24, 0.05, 0.075, 0.055, 0.02]
+  // ---------------------------------------------------------------------------
+  // 1. CENTRAL FUSELAGE SPINE, LOWER CHIN SLOT & SMOKED TEARDROP CANOPY
+  // ---------------------------------------------------------------------------
+  const fuselageStations = [
+    [-4.24, 0, 0.20, -0.14, 0.06, 0.05, 0.65],
+    [-3.88, 0, 0.42, -0.09, 0.12, 0.09, 0.62],
+    [-3.20, 0, 0.64, -0.01, 0.20, 0.17, 0.70],
+    [-2.25, 0, 0.84, 0.08, 0.27, 0.24, 0.78],
+    [-1.10, 0, 0.96, 0.13, 0.30, 0.28, 0.84],
+    [0.15, 0, 0.96, 0.14, 0.32, 0.29, 0.86],
+    [1.35, 0, 0.84, 0.13, 0.30, 0.27, 0.82],
+    [2.32, 0, 0.56, 0.09, 0.22, 0.22, 0.74],
+    [3.05, 0, 0.28, 0.03, 0.12, 0.14, 0.68],
+    [3.38, 0, 0.07, -0.02, 0.04, 0.05, 0.62]
   ];
-  for (const side of [-1, 1]) {
-    const add = (mat, tint, geometry) => part(mat, tint, geometry, side);
-    const sheet = (tint, inner, outer, crown = 0.06, depth = 0.05) =>
-      add(alloy, tint, blade(inner, outer, crown, depth));
-    const seam = (mat, tint, radius, points) => add(mat, tint, piping(points, radius));
+  part(carbonMat, carbonMid, applyHullUVs(loft(fuselageStations, 32)));
 
-    // The broad chisel nose rolls into two long shoulder creases alongside the glass.
-    sheet(
-      0x384349,
+  // Lower dark belly pan & central front splitter lip
+  part(
+    alloyMat,
+    gunmetal,
+    loft(
+      fuselageStations.map(([z, x, w, y, top, btm, c]) => [z + 0.03, x, w * 0.92, y - 0.11, top * 0.42, btm * 0.95, c]),
+      20
+    )
+  );
+  // Central recessed nose chin aperture
+  part(
+    lampsMat,
+    voidBlack,
+    loft(
       [
-        [0.025, -0.012, -4.55],
-        [0.13, 0.115, -4.0],
-        [0.39, 0.27, -3.32],
-        [0.66, 0.39, -2.48],
-        [0.88, 0.43, -1.85]
+        [-4.20, 0, 0.22, -0.21, 0.04, 0.04, 0.55],
+        [-3.70, 0, 0.28, -0.22, 0.05, 0.05, 0.55]
       ],
-      [
-        [0.4, -0.04, -4.5],
-        [0.59, 0.1, -4.0],
-        [0.82, 0.25, -3.38],
-        [1.1, 0.39, -2.58],
-        [1.29, 0.44, -1.94]
-      ],
-      0.074,
-      0.041
-    );
-    // Broad cockpit sill flows from the fender into the wing root. Its underside closes
-    // the volume at oblique angles, where a narrow trim strip would float above the hull.
-    sheet(
-      0x444f56,
-      [
-        [0.91, 0.34, -2.43],
-        [1.025, 0.445, -1.42],
-        [1.055, 0.495, -0.22],
-        [0.91, 0.49, 1.03],
-        [0.59, 0.46, 2.08],
-        [0.29, 0.31, 3.28]
-      ],
-      [
-        [1.43, 0.34, -2.23],
-        [1.67, 0.385, -1.49],
-        [1.79, 0.3, -0.19],
-        [1.71, 0.25, 0.86],
-        [1.35, 0.25, 2.02],
-        [0.48, 0.29, 3.32]
-      ],
-      0.066,
-      0.235
-    );
-    seam(mechanical, shadow, 0.016, [
-      [1.27, 0.442, -2.23],
-      [1.42, 0.465, -1.43],
-      [1.46, 0.457, -0.45],
-      [1.41, 0.437, 0.35],
-      [1.28, 0.435, 1.04]
-    ]);
-    add(laminate, 0xebeff0, layup(ductSkin(jacket), cowlUV, 1.37, true));
-    const innerLip = [rim[0], rim[1], rim[2] + 0.023, 0.586, 0.335, 0.345];
-    add(mechanical, 0x4a565a, ductSkin([rim, innerLip], true));
-    const throat = ductSkin([innerLip, back], true);
-    add(light, 0xffffff, throat);
-    const throatColors = throat.attributes.color,
-      ringSize = throatColors.count / 2;
-    for (let i = 0; i < throatColors.count; i++) {
-      const floor = Math.max(0, -(throat.attributes.position.getY(i) + 0.03) * 3.2);
-      const tint = i < ringSize ? 0.009 + 0.051 * floor : 0.0018 + 0.004 * floor;
-      throatColors.setXYZ(i, tint * 0.84, tint * 0.97, tint * 1.1);
-    }
-    // Recessed transverse grooves follow the sloping duct floor.
-    for (let i = 1; i <= 6; i++) {
-      const t = i / 8;
-      const section = innerLip.map((value, k) => THREE.MathUtils.lerp(value, back[k], t));
-      const ring = ductRing(section);
-      const a = ring[8].clone(),
-        b = ring[11].clone();
-      a.y += 0.009;
-      b.y += 0.009;
-      seam(mechanical, 0x28343a, 0.009, [a.toArray(), b.toArray()]);
-    }
-    const backRing = ductRing(back);
-    const fanIndices = [];
-    for (let i = 1; i < backRing.length - 1; i++) fanIndices.push(0, i + 1, i);
-    add(
-      light,
-      rubber,
-      surface(
-        backRing.flatMap((p) => p.toArray()),
-        fanIndices
+      12
+    )
+  );
+
+  // Smoked teardrop canopy (flush with fuselage shoulders)
+  const canopyStations = [
+    [-2.38, 0, 0.08, 0.24, 0.035, 0.02],
+    [-2.10, 0, 0.36, 0.29, 0.16, 0.02],
+    [-1.55, 0, 0.62, 0.33, 0.33, 0.02],
+    [-0.78, 0, 0.76, 0.37, 0.48, 0.02],
+    [0.05, 0, 0.75, 0.39, 0.47, 0.02],
+    [0.85, 0, 0.64, 0.38, 0.36, 0.02],
+    [1.52, 0, 0.44, 0.34, 0.20, 0.02],
+    [1.96, 0, 0.16, 0.29, 0.06, 0.02]
+  ];
+  // Dark interior cockpit floor + faint cryo-cyan HUD arc visible through smoked glass
+  part(alloyMat, voidBlack, loft(canopyStations.map(([z, x, w, y, , b]) => [z, x, w * 0.94, y - 0.02, 0.02, b + 0.05]), 16));
+  part(lampsMat, 0x2692b8, tube([[-0.22, 0.42, -1.08], [0, 0.47, -1.18], [0.22, 0.42, -1.08]], 0.015, 6));
+
+  const canopyMesh = new THREE.Mesh(loft(canopyStations, 32, true), glassMat);
+  canopyMesh.name = 'Smoked Canopy';
+  canopyMesh.renderOrder = 2;
+  ship.add(canopyMesh);
+
+  // ---------------------------------------------------------------------------
+  // 2. ROTATING TURBINE ROTORS (FRONT INTAKES + SIDE POD VECTORING DUCTS)
+  // ---------------------------------------------------------------------------
+  const bladeParts = [];
+  for (let i = 0; i < 12; i++) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [0.08, 0, 0, 0.92, 0.04, 0.01, 0.88, 0.16, 0.06, 0.12, 0.09, 0.04],
+        3
       )
     );
-    for (let i = 0; i < 5; i++) {
-      const x = 1.08 + i * 0.136;
-      add(
-        mechanical,
-        0x364148,
-        new THREE.BoxGeometry(0.026, 0.324, 0.14).rotateX(-0.35).rotateZ(-0.13).translate(x, -0.035, -3.235)
-      );
-    }
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.computeVertexNormals();
+    bladeParts.push(tint(g.rotateZ((i * TAU) / 12), i % 3 === 0 ? titanium : 0x3b454e));
+  }
+  const rotorGeo = mergeGeometries(bladeParts);
+  bladeParts.forEach((g) => g.dispose());
+  const rotors = [];
 
-    // Inset running lights trace the outer and upper facets of the intake lip.
-    const lip = ductRing([rim[0], rim[1], rim[2] - 0.032, 0.628, 0.369, 0.365]);
-    const lightPath = (start, end) => lip.slice(start, end).map((p) => p.toArray());
-    seam(light, ice, 0.027, lightPath(16, 32));
-    seam(light, 0xb9eaf0, 0.014, lightPath(5, 11));
-    // A lower splitter projects past the intake floor and folds up into the red side skirt.
-    sheet(
-      0x2b343a,
-      [
-        [0.71, -0.38, -4.32],
-        [1.01, -0.403, -4.38],
-        [1.4, -0.405, -4.38],
-        [1.68, -0.34, -4.22]
-      ],
-      [
-        [0.74, -0.35, -4.18],
-        [1.05, -0.35, -4.13],
-        [1.43, -0.35, -4.1],
-        [1.7, -0.29, -4.12]
-      ],
-      0.021,
-      0.042
-    );
-    const [cheek, recess, backing, foldedEdge] = cheekVent();
-    add(light, 0x64232d, cheek);
-    add(mechanical, 0x55232c, recess);
-    add(light, 0x16171d, backing);
-    add(mechanical, 0x343b40, foldedEdge);
+  function addRotor(pos, dir, radius) {
+    const pivot = new THREE.Group();
+    pivot.position.set(...pos);
+    pivot.quaternion.setFromUnitVectors(vec(0, 0, 1), vec(...dir).normalize());
+    const fan = new THREE.Mesh(rotorGeo, alloyMat);
+    fan.scale.setScalar(radius);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.24, 12, 8).scale(1, 1, 0.55), alloyMat);
+    hub.geometry = tint(hub.geometry, titanium);
+    pivot.add(fan, hub);
+    ship.add(pivot);
+    rotors.push(fan);
+  }
 
-    // Four scalloped wing spars. Their curved leading edges meet at the
-    // forward hooks; the open bays between them expose the engine hardware.
-    const rootFront = [
-      [0.91, 0.18, -2.03],
-      [1.5, 0.18, -1.5],
-      [1.95, 0.17, -0.71],
-      [2.33, 0.18, -0.26],
-      [2.67, 0.23, -0.18],
-      [2.96, 0.28, -0.51],
-      [3.13, 0.29, -0.94]
-    ];
-    const rootBack = [
-      [0.83, 0.09, 2.72],
-      [1.24, 0.085, 2.69],
-      [1.71, 0.1, 2.39],
-      [2.08, 0.1, 1.66],
-      [2.44, 0.14, 0.99],
-      [2.83, 0.2, 0.32],
-      [3.13, 0.29, -0.94]
-    ];
-    sheet(
-      red,
-      rootFront.map(([x, y, z]) => [x, y - 0.115, z - 0.018]),
-      rootBack.map(([x, y, z]) => [x, y - 0.11, z]),
-      0.04,
-      0.1
-    );
-    sheet(graphite, rootFront, rootBack, 0.13, 0.085);
+  // ---------------------------------------------------------------------------
+  // 3. SYMMETRIC PORT & STARBOARD AIRFRAME
+  // ---------------------------------------------------------------------------
+  const jetPlumes = [];
+  const plumeMat = makeCryoPlumeMaterial();
 
-    const knifeLead = [
-      [3.13, 0.29, -0.94],
-      [3.31, 0.27, -0.43],
-      [3.73, 0.2, -0.07],
-      [4.25, 0.12, 0.27],
-      [4.91, 0.04, 0.65],
-      [5.58, -0.07, 1.05]
+  for (const side of [-1, 1]) {
+    const add = (mat, hex, geo) => part(mat, hex, geo, side);
+
+    // A. Sculpted V-hood power creases running from nose to canopy corners
+    add(
+      carbonMat,
+      carbonLight,
+      chinedStrake(1, [
+        [-4.18, 0.05, -0.05, 0.14, -0.02, 0.25, -0.08],
+        [-3.55, 0.14, 0.08, 0.28, 0.13, 0.44, 0.06],
+        [-2.75, 0.30, 0.21, 0.46, 0.26, 0.62, 0.19],
+        [-1.85, 0.46, 0.31, 0.62, 0.35, 0.78, 0.28],
+        [-0.95, 0.64, 0.37, 0.74, 0.40, 0.88, 0.34]
+      ])
+    );
+
+    // B. Muscular Domed Front Fender Arch + Smooth Taper into Pinched Waist
+    const fenderStations = [
+      [-3.58, 1.04, 0.54, -0.04, 0.26, 0.24, 0.62],
+      [-3.18, 1.09, 0.62, 0.06, 0.36, 0.28, 0.72],
+      [-2.48, 1.15, 0.66, 0.14, 0.39, 0.30, 0.76],
+      [-1.65, 1.16, 0.58, 0.16, 0.32, 0.26, 0.78],
+      [-0.85, 1.08, 0.42, 0.13, 0.22, 0.20, 0.80],
+      [-0.10, 0.94, 0.22, 0.10, 0.13, 0.12, 0.82]
     ];
-    const knifeTrail = [
-      [3.17, 0.28, -0.89],
-      [3.23, 0.24, 0.43],
-      [3.61, 0.18, 0.91],
-      [4.2, 0.1, 1.06],
-      [4.93, 0.0, 1.1],
-      [5.6, -0.07, 1.07]
-    ];
-    sheet(
-      red,
-      knifeLead.map(([x, y, z]) => [x, y - 0.067, z]),
-      knifeTrail.map(([x, y, z]) => [x, y - 0.06, z]),
-      0.035,
-      0.036
-    );
-    sheet(0x626b71, knifeLead, knifeTrail, 0.1, 0.052);
-    sheet(
-      shadow,
-      [
-        [3.39, 0.345, -0.26],
-        [3.75, 0.28, 0.11],
-        [4.25, 0.2, 0.45],
-        [4.97, 0.08, 0.83],
-        [5.49, -0.035, 1.036]
-      ],
-      [
-        [3.45, 0.346, -0.19],
-        [3.82, 0.28, 0.29],
-        [4.37, 0.2, 0.64],
-        [5.03, 0.078, 0.93],
-        [5.5, -0.035, 1.04]
-      ],
-      0.018,
-      0.012
-    );
-    // Rear tie bar and raised spines leave real triangular openings through the wing.
-    sheet(
-      0x3e484e,
-      [
-        [1.14, 0.15, 2.37],
-        [1.63, 0.16, 2.48],
-        [2.24, 0.19, 2.16],
-        [2.88, 0.19, 1.6],
-        [3.53, 0.19, 1.03],
-        [4.22, 0.12, 0.84]
-      ],
-      [
-        [1.22, 0.12, 2.94],
-        [1.72, 0.14, 2.95],
-        [2.42, 0.16, 2.6],
-        [3.0, 0.17, 2.0],
-        [3.75, 0.17, 1.38],
-        [4.36, 0.1, 0.88]
-      ],
-      0.085,
-      0.09
-    );
-    sheet(
-      0x536069,
-      [
-        [1.08, 0.35, -0.43],
-        [1.23, 0.47, 0.37],
-        [1.41, 0.56, 1.28],
-        [1.57, 0.69, 2.26],
-        [1.68, 0.79, 3.15],
-        [1.74, 0.87, 3.81]
-      ],
-      [
-        [1.13, 0.35, -0.42],
-        [1.62, 0.43, 0.4],
-        [1.9, 0.49, 1.39],
-        [1.97, 0.59, 2.31],
-        [1.85, 0.73, 3.2],
-        [1.75, 0.87, 3.83]
-      ],
-      0.14,
-      0.12
-    );
-    sheet(
-      0x404c54,
-      [
-        [3.12, 0.3, -0.92],
-        [2.9, 0.36, -0.08],
-        [2.78, 0.46, 0.79],
-        [2.78, 0.53, 1.63],
-        [2.84, 0.62, 2.45],
-        [2.86, 0.69, 3.14]
-      ],
-      [
-        [3.14, 0.3, -0.92],
-        [3.22, 0.36, -0.04],
-        [3.2, 0.43, 0.82],
-        [3.12, 0.5, 1.75],
-        [2.98, 0.59, 2.5],
-        [2.87, 0.69, 3.16]
-      ],
-      0.145,
-      0.095
-    );
-    seam(mechanical, shadow, 0.019, [
-      [3.116, 0.32, -0.81],
-      [3.02, 0.45, -0.04],
-      [2.97, 0.565, 0.84],
-      [2.96, 0.645, 1.62],
-      [2.91, 0.694, 2.28]
-    ]);
-    // A swept, slotted fairing houses each compressor. A low bridge and an elevated
-    // outer shoulder wrap the inlet, leaving a tapered opening above the rotor.
-    for (const [cx, cz] of [
-      [1.2, 1.43],
-      [2.54, 0.83]
-    ]) {
-      const path = (points) => points.map(([x, y, z]) => [cx + x, y, cz + z]);
-      sheet(
-        0x424d54,
-        path([
-          [-0.36, 0.34, -0.89],
-          [-0.49, 0.46, -0.34],
-          [-0.5, 0.54, 0.31],
-          [-0.43, 0.53, 0.92],
-          [-0.28, 0.43, 1.46],
-          [0.06, 0.35, 1.8]
-        ]),
-        path([
-          [-0.33, 0.34, -0.86],
-          [-0.19, 0.42, -0.32],
-          [-0.19, 0.49, 0.22],
-          [0.11, 0.54, 0.77],
-          [0.21, 0.45, 1.37],
-          [0.07, 0.35, 1.81]
-        ]),
-        0.068,
-        0.08
-      );
-      sheet(
-        0x5d676c,
-        path([
-          [0.34, 0.34, -0.92],
-          [0.28, 0.42, -0.46],
-          [0.23, 0.46, -0.04],
-          [0.15, 0.52, 0.44],
-          [0.1, 0.54, 0.8],
-          [0.19, 0.42, 1.41]
-        ]),
-        path([
-          [0.38, 0.34, -0.93],
-          [0.53, 0.45, -0.45],
-          [0.56, 0.49, 0.03],
-          [0.49, 0.55, 0.5],
-          [0.38, 0.55, 0.96],
-          [0.21, 0.42, 1.45]
-        ]),
+    add(carbonMat, carbonMid, applyHullUVs(loft(fenderStations, 24)));
+
+    // Sculpted upper fender crest blending into waist shoulder
+    add(
+      carbonMat,
+      carbonLight,
+      sculptedPlate(
+        [
+          [0.72, 0.18, -3.52],
+          [0.74, 0.36, -2.75],
+          [0.78, 0.42, -1.85],
+          [0.74, 0.35, -0.95],
+          [0.68, 0.30, 0.15],
+          [0.54, 0.28, 1.35]
+        ],
+        [
+          [1.42, 0.12, -3.55],
+          [1.64, 0.27, -2.72],
+          [1.56, 0.31, -1.78],
+          [1.26, 0.26, -0.82],
+          [1.14, 0.22, 0.22],
+          [0.98, 0.22, 1.38]
+        ],
         0.075,
-        0.075
-      );
-    }
-    // Raised fan of overlapping tail panels follows the canopy into the central spine.
-    sheet(
-      0x535e64,
-      [
-        [0.24, 0.58, 1.94],
-        [0.36, 0.55, 2.24],
-        [0.31, 0.46, 2.73],
-        [0.15, 0.35, 3.16]
-      ],
-      [
-        [0.61, 0.55, 1.93],
-        [0.81, 0.5, 2.27],
-        [0.68, 0.42, 2.79],
-        [0.4, 0.36, 3.35]
-      ],
-      0.043,
-      0.037
+        0.06
+      )
     );
-    sheet(
-      0x131b1f,
-      [
-        [1.35, 0.475, -1.88],
-        [1.43, 0.477, -1.56],
-        [1.46, 0.475, -1.24]
-      ],
-      [
-        [1.54, 0.475, -1.8],
-        [1.62, 0.467, -1.56],
-        [1.48, 0.475, -1.24]
-      ],
-      0.008,
-      0.014
-    );
-    for (let i = 0; i < 5; i++) {
-      const z = -1.78 + i * 0.089;
-      seam(mechanical, 0x737c7c, 0.016, [
-        [1.4 + i * 0.014, 0.495, z],
-        [1.56 - i * 0.012, 0.491, z + 0.043]
-      ]);
-    }
-    // Inboard dorsal gills provide scale beside the continuous smoked canopy.
-    for (let i = 0; i < 6; i++) {
-      const z = 1.58 + i * 0.17;
-      seam(mechanical, shadow, 0.027, [
-        [0.67 - i * 0.047, 0.59 - i * 0.031, z],
-        [0.85 - i * 0.045, 0.594 - i * 0.032, z - 0.1]
-      ]);
-    }
 
-    for (const [x, y, z, radius] of [
-      [1.19, 0.075, 3.15, 0.3],
-      [2.54, 0.14, 2.56, 0.32]
-    ]) {
-      const axis = new THREE.Vector3(0.02, 0.74, -0.68).normalize();
-      const ringPose = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
-      const origin = vec([x, y + 0.045, z - 1.7]);
-      const atFace = (geo, offset) =>
-        geo.applyQuaternion(ringPose).translate(...origin.clone().addScaledVector(axis, offset).toArray());
-      // Compressor and exhaust are opposite ends of the same nacelle.
+    // 6 crisp recessed louver vents along inner fender/canopy crease (ship_noctis.jpg)
+    for (let i = 0; i < 6; i++) {
+      const z = -1.96 + i * 0.145;
       add(
-        mechanical,
-        0x23282a,
-        loft(
+        alloyMat,
+        gunmetal,
+        tube(
           [
-            [z - 2.23, x, radius * 0.52, y + 0.12, 0.13, 0.12],
-            [z - 1.72, x, radius * 1.2, y + 0.09, 0.29, 0.24],
-            [z - 0.87, x, radius * 1.4, y, 0.35, 0.31],
-            [z - 0.24, x, radius * 1.21, y, 0.32, 0.28],
-            [z, x, radius, y, 0.265, 0.265]
+            [0.62 + i * 0.02, 0.35 + i * 0.006, z],
+            [0.86 + i * 0.01, 0.34 + i * 0.005, z + 0.07]
           ],
-          24
+          0.016,
+          5
         )
       );
-      add(mechanical, rubber, atFace(new THREE.CircleGeometry(radius * 1.02, 32), 0.34));
-      add(mechanical, 0x42484b, atFace(new THREE.TorusGeometry(radius, 0.029, 8, 32), 0.35));
-      for (let i = 0; i < 12; i++) {
-        const vane = surface(
-          [0.045, 0, 0, radius * 0.89, 0.019, 0.005, radius * 0.84, 0.071, 0.023, 0.08, 0.05, 0.034],
-          [0, 1, 2, 0, 2, 3]
-        );
-        add(mechanical, 0x303a3e, atFace(vane.rotateZ((i * TAU) / 12), 0.354));
-      }
-      add(alloy, 0x4d555a, atFace(new THREE.SphereGeometry(radius * 0.33, 16, 10).scale(1, 1, 0.49), 0.38));
+    }
+
+    // C. Recessed Angular Front Intake Mouth + Splitters + Ice-White LED Signature
+    const rim = [1.06, -0.05, -3.65, 0.56, 0.32, 0.34];
+    const throatMid = [1.07, -0.03, -3.28, 0.48, 0.26, 0.22];
+    const back = [1.08, -0.01, -2.84, 0.38, 0.20, 0.08];
+    // Outer intake bezel lip (dark carbon bevel)
+    add(carbonMat, carbonDark, intakeSkin([[1.05, -0.06, -3.72, 0.58, 0.34, 0.36], rim]));
+    // Deep recessed dark inner throat
+    add(alloyMat, gunmetal, intakeSkin([rim, throatMid], true));
+    add(lampsMat, voidBlack, intakeSkin([throatMid, back], true));
+
+    // Back cap & 4 vertical guide vanes inside intake mouth
+    const backRing = intakeRing(back);
+    const capIdx = [];
+    for (let i = 1; i < backRing.length - 1; i++) capIdx.push(0, i + 1, i);
+    add(lampsMat, voidBlack, surface(backRing.flatMap((p) => p.toArray()), capIdx));
+    for (let i = 0; i < 4; i++) {
+      const vx = 0.84 + i * 0.145;
       add(
-        mechanical,
-        shadow,
-        new THREE.CylinderGeometry(radius * 1.02, radius * 1.15, 0.35, 28)
-          .rotateX(Math.PI / 2)
-          .translate(x, y, z - 0.11)
+        alloyMat,
+        0x364048,
+        new THREE.BoxGeometry(0.024, 0.27, 0.14).rotateX(-0.32).rotateZ(-0.12).translate(vx, -0.04, -3.18)
       );
-      add(alloy, titanium, new THREE.TorusGeometry(radius, 0.035, 8, 30).translate(x, y, z + 0.062));
-      add(light, 0x8ce9f4, new THREE.TorusGeometry(radius * 0.8, 0.032, 6, 28).translate(x, y, z + 0.071));
-      add(light, ice, new THREE.CircleGeometry(radius * 0.64, 28).translate(x, y, z + 0.072));
-      const length = x > 2 ? 4.35 : 3.65;
-      const fins = Array.from({ length: 3 }, (_, i) =>
-        new THREE.PlaneGeometry(radius * 3.8, length)
-          .rotateX(Math.PI / 2)
-          .translate(0, 0, length * 0.5)
-          .rotateZ((Math.PI * i) / 3)
+    }
+    // Spinning turbine inside front intake throat
+    addRotor([side * 1.07, -0.02, -2.92], [side * 0.06, 0.02, -1], 0.24);
+
+    // Iconic bright ice-white LED chevron light signature framing outer/upper/lower intake lip
+    const ledRing = intakeRing([rim[0], rim[1], rim[2] - 0.042, 0.555, 0.315, 0.35]);
+    const outerChevron = ledRing.slice(6, 26).map((p) => p.toArray());
+    const innerLowerBar = ledRing.slice(0, 7).map((p) => p.toArray());
+    add(lampsMat, iceWhite, tube(outerChevron, 0.025, 6));
+    add(lampsMat, 0xbef5ff, tube(innerLowerBar, 0.015, 5));
+
+    // Crimson flared lower side-skirt & aggressive swept front cheek blade
+    add(
+      crimsonMat,
+      crimson,
+      chinedStrake(1, [
+        [-3.78, 0.88, -0.36, 1.38, -0.34, 1.48, -0.32],
+        [-3.20, 1.10, -0.31, 1.56, -0.25, 1.66, -0.18],
+        [-2.42, 1.16, -0.22, 1.58, -0.14, 1.72, -0.04],
+        [-1.75, 1.12, -0.12, 1.48, -0.03, 1.64, 0.05],
+        [-1.25, 1.02, -0.04, 1.24, 0.03, 1.34, 0.06]
+      ])
+    );
+    // Carbon upper cap on the front side canard fin
+    add(
+      carbonMat,
+      carbonDark,
+      sculptedPlate(
+        [
+          [1.42, -0.24, -3.15],
+          [1.58, -0.06, -2.42],
+          [1.54, 0.06, -1.78]
+        ],
+        [
+          [1.56, -0.26, -3.05],
+          [1.76, -0.01, -2.30],
+          [1.68, 0.09, -1.62]
+        ],
+        0.032,
+        0.024
+      )
+    );
+
+    // D. Pinched Waist Gull-Arm Bridge + Crimson Curved Under-Arch Lip
+    const gullInner = [
+      [0.86, 0.14, -0.82],
+      [0.88, 0.16, 0.15],
+      [0.86, 0.14, 1.15],
+      [0.82, 0.12, 1.98]
+    ];
+    const gullOuter = [
+      [1.58, 0.10, -0.22],
+      [1.74, 0.12, 0.65],
+      [1.78, 0.14, 1.55],
+      [1.72, 0.12, 2.25]
+    ];
+    add(carbonMat, carbonMid, sculptedPlate(gullInner, gullOuter, 0.11, 0.08));
+    add(
+      crimsonMat,
+      crimson,
+      sculptedPlate(
+        gullInner.map(([x, y, z]) => [x, y - 0.11, z + 0.02]),
+        gullOuter.map(([x, y, z]) => [x, y - 0.11, z + 0.02]),
+        0.02,
+        0.065
+      )
+    );
+
+    // E. Outboard Engine Pod (Teardrop Nacelle, Twin Dorsal Ports, Side Vector Rotor, Dagger Fins)
+    const podStations = [
+      [-0.45, 1.78, 0.05, 0.09, 0.05, 0.05, 0.72],
+      [0.12, 1.80, 0.36, 0.11, 0.18, 0.16, 0.72],
+      [0.85, 1.82, 0.50, 0.13, 0.25, 0.22, 0.75],
+      [1.65, 1.80, 0.48, 0.14, 0.25, 0.21, 0.78],
+      [2.28, 1.78, 0.38, 0.12, 0.20, 0.18, 0.80],
+      [2.56, 1.78, 0.28, 0.11, 0.15, 0.15, 0.82]
+    ];
+    add(carbonMat, carbonMid, applyHullUVs(loft(podStations, 24)));
+
+    // Sculpted dark pocket & twin machined circular port rings on top of outboard pod (rear ref!)
+    add(
+      alloyMat,
+      voidBlack,
+      sculptedPlate(
+        [
+          [1.66, 0.35, 1.10],
+          [1.65, 0.36, 1.62],
+          [1.68, 0.31, 2.04]
+        ],
+        [
+          [1.96, 0.32, 1.12],
+          [1.98, 0.33, 1.64],
+          [1.92, 0.29, 2.02]
+        ],
+        0.015,
+        0.03
+      )
+    );
+    for (const [px, py, pz, r] of [
+      [1.76, 0.365, 1.48, 0.065],
+      [1.91, 0.35, 1.62, 0.065],
+      [1.79, 0.34, 1.88, 0.052]
+    ]) {
+      add(
+        alloyMat,
+        titanium,
+        new THREE.TorusGeometry(r, 0.018, 8, 20).rotateX(Math.PI / 2 - 0.22).translate(px, py, pz)
       );
-      const plume = new THREE.Mesh(mergeGeometries(fins), jet);
+      add(
+        lampsMat,
+        voidBlack,
+        new THREE.CircleGeometry(r * 0.86, 16).rotateX(-Math.PI / 2 - 0.22).translate(px, py - 0.006, pz)
+      );
+    }
+
+    // Recessed forward-side vectoring intake duct + spinning turbine on inner/outer pod shoulder
+    add(
+      alloyMat,
+      gunmetal,
+      new THREE.TorusGeometry(0.18, 0.035, 8, 22).rotateY(0.45).rotateX(-0.22).translate(1.52, 0.18, 0.58)
+    );
+    addRotor([side * 1.50, 0.18, 0.55], [side * -0.35, 0.18, -0.92], 0.16);
+
+    // Outer Wing-Root Pod Collar & sculpted pod-to-wing fairing
+    add(
+      carbonMat,
+      carbonDark,
+      applyHullUVs(
+        loft(
+          [
+            [0.45, 2.26, 0.14, 0.06, 0.07, 0.06, 0.76],
+            [1.05, 2.34, 0.24, 0.04, 0.12, 0.10, 0.78],
+            [1.58, 2.36, 0.25, 0.03, 0.14, 0.12, 0.80],
+            [2.08, 2.36, 0.20, 0.02, 0.11, 0.11, 0.82]
+          ],
+          16
+        )
+      )
+    );
+    add(
+      carbonMat,
+      carbonMid,
+      sculptedPlate(
+        [
+          [1.68, 0.24, -0.05],
+          [1.82, 0.32, 0.65],
+          [1.88, 0.28, 1.48]
+        ],
+        [
+          [2.12, 0.14, 0.12],
+          [2.42, 0.14, 0.78],
+          [2.48, 0.12, 1.56]
+        ],
+        0.055,
+        0.045
+      )
+    );
+
+    // Rearward Twin Carbon Dagger Spear Blades on each outboard pod (rear ref!)
+    add(
+      carbonMat,
+      carbonLight,
+      chinedStrake(1, [
+        [1.38, 1.56, 0.31, 1.78, 0.39, 1.98, 0.30],
+        [2.12, 1.60, 0.34, 1.80, 0.44, 1.96, 0.32],
+        [2.88, 1.70, 0.28, 1.82, 0.37, 1.90, 0.27],
+        [3.54, 1.79, 0.16, 1.82, 0.21, 1.85, 0.16]
+      ])
+    );
+    add(
+      carbonMat,
+      carbonDark,
+      chinedStrake(1, [
+        [1.62, 2.02, 0.14, 2.20, 0.24, 2.36, 0.13],
+        [2.38, 2.08, 0.12, 2.26, 0.21, 2.40, 0.10],
+        [3.12, 2.22, 0.03, 2.29, 0.08, 2.36, 0.01]
+      ])
+    );
+
+    // F. Sleek Swept Delta Knife Wings (tight interceptor span matching concept art)
+    add(
+      carbonMat,
+      carbonMid,
+      applyHullUVs(
+        airfoilWing(1, [
+          [2.08, 0.12, 1.78, 0.12, 0.09, 0.06, 0.022],
+          [2.78, 0.48, 1.72, 0.08, 0.075, 0.05, 0.018],
+          [3.52, 0.88, 1.68, 0.01, 0.052, 0.036, 0.012],
+          [4.24, 1.34, 1.68, -0.07, 0.024, 0.018, 0.005]
+        ])
+      )
+    );
+    // Crisp leading-edge titanium bevel & crimson under-wing edge trim
+    add(
+      alloyMat,
+      titanium,
+      chinedStrake(1, [
+        [0.12, 2.06, 0.14, 2.16, 0.18, 2.24, 0.14],
+        [0.62, 2.86, 0.09, 2.94, 0.13, 3.02, 0.09],
+        [1.14, 3.68, 0.01, 3.74, 0.04, 3.80, 0.0],
+        [1.52, 4.20, -0.07, 4.23, -0.05, 4.25, -0.07]
+      ])
+    );
+    add(
+      crimsonMat,
+      crimsonDark,
+      sculptedPlate(
+        [
+          [2.12, 0.04, 1.56],
+          [2.98, 0.0, 1.58],
+          [3.88, -0.06, 1.60]
+        ],
+        [
+          [2.16, 0.04, 1.80],
+          [3.02, 0.0, 1.75],
+          [4.12, -0.08, 1.69]
+        ],
+        0.016,
+        0.028
+      )
+    );
+
+    // G. Layered Feathered Rear Spine Louvers + Twin Dorsal & Crimson Ventral Tail Fins
+    for (let i = 0; i < 4; i++) {
+      const z0 = 1.68 + i * 0.34;
+      add(
+        carbonMat,
+        carbonLight,
+        chinedStrake(1, [
+          [z0, 0.12, 0.34 - i * 0.05, 0.32, 0.38 - i * 0.05, 0.52, 0.30 - i * 0.05],
+          [z0 + 0.28, 0.06, 0.29 - i * 0.05, 0.22, 0.33 - i * 0.05, 0.36, 0.25 - i * 0.05]
+        ])
+      );
+    }
+    // Twin sleek dorsal tail spear blades flanking the center spine
+    add(
+      carbonMat,
+      carbonLight,
+      chinedStrake(1, [
+        [1.52, 0.32, 0.33, 0.44, 0.45, 0.56, 0.30],
+        [2.35, 0.26, 0.28, 0.36, 0.43, 0.46, 0.25],
+        [3.18, 0.18, 0.18, 0.25, 0.31, 0.31, 0.15],
+        [3.62, 0.15, 0.09, 0.18, 0.14, 0.20, 0.09]
+      ])
+    );
+    // Twin crimson-underside inner ventral tail fins (clearly visible in rear ref!)
+    add(
+      crimsonMat,
+      crimson,
+      chinedStrake(1, [
+        [1.98, 0.36, 0.03, 0.50, 0.09, 0.62, -0.05],
+        [2.78, 0.34, -0.05, 0.45, 0.02, 0.55, -0.13],
+        [3.48, 0.26, -0.14, 0.33, -0.09, 0.38, -0.18]
+      ])
+    );
+
+    // H. Inner Main Jet Hood Cowl (wraps the inner thruster cleanly)
+    add(
+      carbonMat,
+      carbonDark,
+      applyHullUVs(
+        loft(
+          [
+            [1.15, 0.88, 0.32, 0.10, 0.20, 0.18, 0.80],
+            [1.92, 0.88, 0.38, 0.09, 0.24, 0.22, 0.82],
+            [2.54, 0.88, 0.34, 0.08, 0.22, 0.22, 0.84]
+          ],
+          20
+        )
+      )
+    );
+
+    // I. 3 Glowing Cryo-Jet Thrusters Per Side (6 Total — Inner Main, Pod Main, Outer Wing-Root)
+    const jets = [
+      { x: 0.88, y: 0.08, z: 2.58, r: 0.265, len: 3.35 },
+      { x: 1.78, y: 0.11, z: 2.48, r: 0.225, len: 3.05 },
+      { x: 2.36, y: 0.02, z: 2.08, r: 0.145, len: 2.35 }
+    ];
+    for (const j of jets) {
+      add(
+        alloyMat,
+        gunmetal,
+        new THREE.CylinderGeometry(j.r * 1.05, j.r * 1.18, 0.36, 24)
+          .rotateX(Math.PI / 2)
+          .translate(j.x, j.y, j.z - 0.14)
+      );
+      add(alloyMat, titanium, new THREE.TorusGeometry(j.r, 0.032, 8, 28).translate(j.x, j.y, j.z + 0.04));
+      add(lampsMat, cryoCyan, new THREE.TorusGeometry(j.r * 0.78, 0.034, 8, 24).translate(j.x, j.y, j.z + 0.055));
+      add(lampsMat, iceWhite, new THREE.CircleGeometry(j.r * 0.62, 24).translate(j.x, j.y, j.z + 0.058));
+
+      // 4-fin volumetric radial cryo-plasma plume
+      const fins = Array.from({ length: 4 }, (_, k) =>
+        new THREE.PlaneGeometry(j.r * 3.9, j.len)
+          .rotateX(Math.PI / 2)
+          .translate(0, 0, j.len * 0.5)
+          .rotateZ((Math.PI * k) / 4)
+      );
+      const plume = new THREE.Mesh(mergeGeometries(fins), plumeMat);
       fins.forEach((g) => g.dispose());
-      plume.position.set(x * side, y, z + 0.073);
+      plume.position.set(j.x * side, j.y, j.z + 0.06);
+      plume.renderOrder = 1;
       ship.add(plume);
-      streams.push(plume);
+      jetPlumes.push({ mesh: plume, baseLen: 1.0, radius: j.r });
     }
   }
+
+  // Merge batched static hull/trim/lamp geometries
   for (const [material, geometries] of batches) {
-    ship.add(new THREE.Mesh(mergeGeometries(geometries), material));
+    const mesh = new THREE.Mesh(mergeGeometries(geometries), material);
+    mesh.name =
+      material === carbonMat
+        ? 'Carbon Airframe'
+        : material === crimsonMat
+          ? 'Crimson Underbody Trim'
+          : material === lampsMat
+            ? 'Cryo Lighting Array'
+            : 'Titanium Hardware';
+    ship.add(mesh);
     geometries.forEach((g) => g.dispose());
   }
-  ship.userData.updateSystems = (elapsed, active, boost = 1) => {
-    jet.uniforms.time.value = elapsed;
-    jet.uniforms.drive.value = active ? 1.24 : Math.min(1.18, 0.7 + boost * 0.23);
-    for (const plume of streams) plume.scale.z = boost * (1 + 0.035 * Math.sin(elapsed * 16 + plume.position.x));
+
+  // ---------------------------------------------------------------------------
+  // 4. CRYO-VAPOR WINGTIP & POD WAKE PARTICLES + DYNAMIC ENGINE LIGHTING
+  // ---------------------------------------------------------------------------
+  const sparkCount = 24;
+  const sparkPos = new Float32Array(sparkCount * 3);
+  const sparkSeeds = Array.from({ length: sparkCount }, (_, i) => ({
+    side: i % 2 === 0 ? 1 : -1,
+    anchor: i % 3 === 0 ? 'wing' : 'pod',
+    phase: Math.random(),
+    speed: 1.5 + Math.random() * 1.1,
+    driftX: (Math.random() - 0.5) * 0.24,
+    driftY: (Math.random() - 0.4) * 0.16
+  }));
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  const sparkMat = new THREE.PointsMaterial({
+    color: 0xa6f4ff,
+    size: 0.14,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  });
+  const vaporPoints = new THREE.Points(sparkGeo, sparkMat);
+  vaporPoints.renderOrder = 2;
+  ship.add(vaporPoints);
+
+  const engineLight = new THREE.PointLight(0x40dcff, 3.0, 13);
+  engineLight.position.set(0, 0.45, 2.75);
+  ship.add(engineLight);
+
+  let lastElapsed = 0;
+  let turbinePhase = 0;
+  let throttle = 0.35;
+
+  ship.userData.updateSystems = (elapsed, ultActive = false, boost = 1.05) => {
+    const dt = Math.max(0, elapsed - lastElapsed);
+    lastElapsed = elapsed;
+    const target = ultActive ? 1.0 : THREE.MathUtils.clamp((boost - 0.65) / 1.25, 0, 1);
+    throttle = THREE.MathUtils.damp(throttle, target, 10, dt);
+    const charge = ultActive ? 1.0 : 0.0;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
+
+    plumeMat.uniforms.time.value = elapsed;
+    plumeMat.uniforms.throttle.value = throttle;
+    plumeMat.uniforms.ult.value = charge;
+
+    for (let i = 0; i < jetPlumes.length; i++) {
+      const p = jetPlumes[i];
+      const flicker = 0.95 + 0.05 * Math.sin(elapsed * 30 + i * 1.7);
+      const w = 0.88 + 0.28 * throttle + 0.14 * charge;
+      const lenScale = (0.76 + 0.68 * throttle + 0.38 * charge) * flicker;
+      p.mesh.scale.set(w, w, lenScale);
+    }
+
+    turbinePhase += dt * (2.8 + 9.2 * throttle + 4.0 * charge);
+    for (let i = 0; i < rotors.length; i++) {
+      rotors[i].rotation.z = (i % 2 === 0 ? 1 : -1) * (1 + (i % 3) * 0.15) * turbinePhase;
+    }
+
+    for (let i = 0; i < sparkCount; i++) {
+      const s = sparkSeeds[i];
+      const u = (s.phase + elapsed * s.speed * (0.42 + 0.25 * throttle)) % 1.0;
+      const baseX = s.anchor === 'wing' ? 4.18 : 1.82;
+      const baseY = s.anchor === 'wing' ? -0.06 : 0.20;
+      const baseZ = s.anchor === 'wing' ? 1.66 : 3.25;
+      sparkPos[i * 3] = s.side * baseX + s.driftX * u;
+      sparkPos[i * 3 + 1] = baseY + s.driftY * u + Math.sin(elapsed * 8 + i) * 0.02;
+      sparkPos[i * 3 + 2] = baseZ + u * (2.6 + 1.8 * throttle + 1.0 * charge);
+    }
+    sparkGeo.attributes.position.needsUpdate = true;
+    sparkMat.opacity = 0.42 + 0.32 * throttle + 0.22 * charge;
+
+    lampsMat.color.setScalar(1.0 + 0.06 * pulse + charge * (0.28 + 0.14 * Math.sin(elapsed * 12)));
+    carbonMat.emissiveIntensity = charge * (0.09 + 0.05 * pulse);
+    engineLight.intensity = 2.6 + throttle * 1.8 + charge * 1.6;
   };
+  ship.userData.updateSystems(0);
+
   return ship;
 }
