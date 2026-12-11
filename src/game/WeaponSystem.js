@@ -269,6 +269,7 @@ export class WeaponSystem {
     }
     if (this.ultType === 'arc_convergence') this.sound.playArcConvergence?.();
     else if (this.ultType === 'cryo_scissor') this.sound.playCryoScissor?.();
+    else if (this.ultType === 'prism_refraction') this.sound.playPrismRefraction?.();
     else this.sound.playUltimate();
     this.vfx.addShake(1.3);
     this.vfx.spawnShockwave(playerPos, this.shipDef.colors.ultColor, 15);
@@ -321,6 +322,20 @@ export class WeaponSystem {
           enemies
         );
       }
+    } else if (this.ultType === 'prism_refraction') {
+      const prismColors = [0xff52b8, 0xb874ff, 0x58e4ff, 0xffffff, 0x58e4ff, 0xb874ff, 0xff52b8];
+      [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36].forEach((ang, idx) => {
+        const spd = 92;
+        this._spawnBullet(
+          new THREE.Vector3(playerPos.x, 0, playerPos.z - 6.8),
+          -Math.sin(ang) * spd,
+          -Math.cos(ang) * spd,
+          82,
+          prismColors[idx],
+          'rail',
+          true
+        );
+      });
     }
   }
 
@@ -780,6 +795,25 @@ export class WeaponSystem {
               );
             }
           }
+        } else if (this.ultType === 'prism_refraction') {
+          if (enemies.length > 0 && Math.random() < 0.42) {
+            const zaps = this._fireChainTesla(playerPos, enemies, 3, baseDmg * 1.55, 0x82ebff);
+            instantDamageEvents.push(...zaps);
+          }
+          if (Math.random() < 0.48) {
+            const sweep = Math.sin((this.shipUltVfx?.age || 0) * 3.8);
+            for (const side of [-1, 1]) {
+              this._spawnBullet(
+                new THREE.Vector3(playerPos.x + side * 0.85, 0, playerPos.z - 3.1),
+                side * (10.0 + sweep * 14.0),
+                -96,
+                baseDmg * 1.9,
+                sweep >= 0 ? 0x78efff : 0xc688ff,
+                'rail',
+                true
+              );
+            }
+          }
         }
 
         const beamHalfWidth =
@@ -792,11 +826,24 @@ export class WeaponSystem {
                 : this.ultType === 'crimson_storm'
                   ? 6.2
                   : 4.4;
+        const isPrism = this.ultType === 'prism_refraction';
+        const getUltDamage = (tx, tz, rad) => {
+          const dz = playerPos.z - tz;
+          if (dz <= 0) return null;
+          const dx = Math.abs(tx - playerPos.x);
+          if (!isPrism) {
+            return dx < beamHalfWidth + rad ? baseDmg * 1.75 : null;
+          }
+          const fanHalf = dz > 5.5 ? Math.min(18.0, 2.3 + (dz - 5.5) * 0.39) : 2.3;
+          if (dx >= fanHalf + rad) return null;
+          return dx < 2.4 + rad ? baseDmg * 2.1 : baseDmg * 1.65;
+        };
 
         for (const e of enemies) {
           if (e.dead) continue;
-          if (e.mesh.position.z < playerPos.z && Math.abs(e.mesh.position.x - playerPos.x) < beamHalfWidth + e.radius) {
-            instantDamageEvents.push({ enemy: e, damage: baseDmg * 1.75, kind: 'ult' });
+          const hitDmg = getUltDamage(e.mesh.position.x, e.mesh.position.z, e.radius);
+          if (hitDmg !== null) {
+            instantDamageEvents.push({ enemy: e, damage: hitDmg, kind: 'ult' });
           }
           // Boss wing turrets burn too when they sit inside the beam corridor
           if (!e.turrets?.length) continue;
@@ -804,8 +851,9 @@ export class WeaponSystem {
             if (t.dead) continue;
             const tx = t.worldPos ? t.worldPos.x : t.mesh.position.x;
             const tz = t.worldPos ? t.worldPos.z : t.mesh.position.z;
-            if (tz < playerPos.z && Math.abs(tx - playerPos.x) < beamHalfWidth + t.radius) {
-              instantDamageEvents.push({ turret: t, damage: baseDmg * 1.75, kind: 'ult' });
+            const turretDmg = getUltDamage(tx, tz, t.radius);
+            if (turretDmg !== null) {
+              instantDamageEvents.push({ turret: t, damage: turretDmg, kind: 'ult' });
             }
           }
         }

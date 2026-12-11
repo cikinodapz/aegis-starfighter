@@ -802,6 +802,46 @@ export class SoundEngine {
     this.playTesla();
   }
 
+  /**
+   * LUMINA VEIL GT Ultimate: crystalline prism shimmer chord + refracted laser lance discharge.
+   */
+  playPrismRefraction() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.032;
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq * 0.92, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.45, t0 + 0.34);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.072, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.68);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.72);
+    });
+
+    const beam = this.ctx.createOscillator();
+    const beamGain = this.ctx.createGain();
+    beam.type = 'sawtooth';
+    beam.frequency.setValueAtTime(220, now + 0.08);
+    beam.frequency.exponentialRampToValueAtTime(880, now + 0.42);
+    beamGain.gain.setValueAtTime(0.001, now + 0.08);
+    beamGain.gain.linearRampToValueAtTime(0.085, now + 0.14);
+    beamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    beam.connect(beamGain);
+    beamGain.connect(this.sfxGain);
+    beam.start(now + 0.08);
+    beam.stop(now + 0.82);
+
+    this._playNoiseBurst(0.65, 'bandpass', 1100, 4800, 0.24);
+    this.playExplosion(true);
+  }
+
   playBossWarning() {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;

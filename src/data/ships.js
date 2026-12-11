@@ -1,5 +1,3 @@
-import { PHANTOM_DURATION, PHANTOM_COOLDOWN } from '../game/PhantomOverdrive.js';
-
 export const SHIPS = [
   {
     id: 'valkyrie',
@@ -174,12 +172,11 @@ export const SHIPS = [
       projectileShape: 'lance'
     },
     ultimate: {
-      name: 'PHANTOM OVERDRIVE',
-      shortName: 'PHANTOM OVERDRIVE',
-      description: 'Deploy phantom doubles, collapse them into a singularity, then unleash a radial plasma blast.',
-      duration: PHANTOM_DURATION,
-      cooldown: PHANTOM_COOLDOWN,
-      type: 'phantom_overdrive'
+      name: 'PRISM REFRACTION LANCE',
+      shortName: 'PRISM LANCE',
+      description: 'Fires a concentrated Prism Core Beam into a forward crystal node, refracting into 7 chromatic fan-beams across the arena while launching prism seeker needles.',
+      duration: 5.0,
+      type: 'prism_refraction'
     }
   },
   {

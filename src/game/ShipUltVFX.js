@@ -50,6 +50,38 @@ const PALETTES = {
     accent: new THREE.Color(0x54ecff),
     ringA: new THREE.Color(0xff2856),
     ringB: new THREE.Color(0x54ecff)
+  },
+  prism_refraction: {
+    outer: new THREE.Color(0x286cff),
+    mid: new THREE.Color(0x74eeff),
+    core: new THREE.Color(0xffffff),
+    accent: new THREE.Color(0xc48aff),
+    ringA: new THREE.Color(0x78efff),
+    ringB: new THREE.Color(0xb978ff)
+  },
+  prism_cyan: {
+    outer: new THREE.Color(0x1664ff),
+    mid: new THREE.Color(0x58e4ff),
+    core: new THREE.Color(0xf2fdff),
+    accent: new THREE.Color(0x9cefff),
+    ringA: new THREE.Color(0x58e4ff),
+    ringB: new THREE.Color(0x2878ff)
+  },
+  prism_violet: {
+    outer: new THREE.Color(0x5d24ff),
+    mid: new THREE.Color(0xb874ff),
+    core: new THREE.Color(0xf8f0ff),
+    accent: new THREE.Color(0x74d8ff),
+    ringA: new THREE.Color(0xb874ff),
+    ringB: new THREE.Color(0x6e48ff)
+  },
+  prism_rose: {
+    outer: new THREE.Color(0xb518ff),
+    mid: new THREE.Color(0xff52b8),
+    core: new THREE.Color(0xfff0f8),
+    accent: new THREE.Color(0x8ae8ff),
+    ringA: new THREE.Color(0xff52b8),
+    ringB: new THREE.Color(0xb518ff)
   }
 };
 
@@ -449,6 +481,7 @@ export class ShipUltVFX {
     this.auraRings = [];
     this.travelRings = [];
     this.dome = null;
+    this.prismNode = null;
 
     if (type === 'nova_barrage') {
       // AEGIS VALKYRIE MK-I: Twin Hyper-Rail Beams pinned to forward fork-prong emitters + Orbital Lock Halo
@@ -580,6 +613,105 @@ export class ShipUltVFX {
         this.root.add(ring);
         this.travelRings.push({ mesh: ring, mat: ringMat, phase: i / 4 });
       }
+    } else if (type === 'prism_refraction') {
+      // LUMINA VEIL GT: Concentrated Prism Core Lance -> Forward Focal Crystal -> 7 Chromatic Fan Beams
+      const focalZ = -7.15;
+      const coreBeam = createVolumetricBeam(pal, 1.15, 4.15, 46.0, 3.5);
+      coreBeam.position.set(0, 0.06, -3.35);
+      this.root.add(coreBeam);
+      this.beams.push({ mesh: coreBeam, baseX: 0, sweepIdx: -1 });
+
+      const noseFlare = createMuzzleFlare(pal, 3.45);
+      noseFlare.position.set(0, 0.08, -3.35);
+      const focalFlare = createMuzzleFlare(PALETTES.prism_violet, 4.75);
+      focalFlare.position.set(0, 0.08, focalZ);
+      this.root.add(noseFlare, focalFlare);
+      this.muzzles.push({ mesh: noseFlare, baseX: 0 }, { mesh: focalFlare, baseX: 0 });
+
+      // Rotating crystalline focal prism that splits the core beam into 7 chromatic rays
+      this.prismNode = new THREE.Group();
+      this.prismNode.position.set(0, 0.08, focalZ);
+      const crystalOuter = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.96, 0),
+        new THREE.MeshBasicMaterial({
+          color: 0x74eeff,
+          transparent: true,
+          opacity: 0.52,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false
+        })
+      );
+      const crystalCore = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.54, 0),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false
+        })
+      );
+      const crystalWire = new THREE.Mesh(
+        new THREE.OctahedronGeometry(1.04, 0),
+        new THREE.MeshBasicMaterial({
+          color: 0xd8b2ff,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false
+        })
+      );
+      crystalOuter.renderOrder = 4;
+      crystalCore.renderOrder = 4;
+      crystalWire.renderOrder = 4;
+      this.prismNode.add(crystalOuter, crystalCore, crystalWire);
+      this.root.add(this.prismNode);
+
+      // 7 Refracted Chromatic Fan Beams fanning across the arena
+      const fanSpecs = [
+        [-0.36, PALETTES.prism_rose, 0.44, 48.0],
+        [-0.24, PALETTES.prism_violet, 0.52, 46.0],
+        [-0.12, PALETTES.prism_cyan, 0.62, 44.0],
+        [0.0, pal, 0.86, 52.0],
+        [0.12, PALETTES.prism_cyan, 0.62, 44.0],
+        [0.24, PALETTES.prism_violet, 0.52, 46.0],
+        [0.36, PALETTES.prism_rose, 0.44, 48.0]
+      ];
+      fanSpecs.forEach(([angle, rayPal, rad, spd], idx) => {
+        const ray = createVolumetricBeam(rayPal, rad, 64, spd, (idx - 3) * 1.4);
+        ray.position.set(0, 0.08, focalZ);
+        this.root.add(ray);
+        this.beams.push({ mesh: ray, baseX: 0, prismAngle: angle });
+      });
+
+      const shipRing = createAuraRing(type, pal, 4.05);
+      shipRing.position.set(0, -0.20, -0.15);
+      const prismRing = createAuraRing('ion_tempest', PALETTES.prism_violet, 2.25);
+      prismRing.position.set(0, 0.06, focalZ);
+      this.root.add(shipRing, prismRing);
+      this.auraRings.push({ mesh: shipRing, spin: 2.6 }, { mesh: prismRing, spin: -4.8 });
+
+      // 4 Diamond refraction shock rings shooting down the beam corridor
+      for (let i = 0; i < 4; i++) {
+        const ringGeo = new THREE.RingGeometry(1.10, 1.24, 4);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0x78efff : 0xc688ff,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.renderOrder = 3;
+        this.root.add(ring);
+        this.travelRings.push({ mesh: ring, mat: ringMat, phase: i / 4, startZ: focalZ });
+      }
     } else {
       // PHANTOM VIPER-X: Fresnel Stealth Phase Shield + Sweeping Twin Wing Ion Lances + Center Piercer
       this.dome = createPhaseDome(type, pal, 3.0);
@@ -635,6 +767,9 @@ export class ShipUltVFX {
         // Counter-phase pincer sweep from the swept wing blades
         sweepYaw = -b.scissorSide * (0.12 + 0.17 * scissorWave);
         widthScale *= 0.88 + 0.18 * Math.max(0, -scissorWave);
+      } else if (b.prismAngle !== undefined) {
+        sweepYaw = b.prismAngle + (b.prismAngle === 0 ? 0 : Math.sin(elapsed * 3.4 + Math.abs(b.prismAngle) * 5.0) * 0.028 * Math.sign(b.prismAngle));
+        widthScale *= b.prismAngle === 0 ? (1.02 + 0.08 * Math.sin(elapsed * 18.0)) : 0.96;
       } else if (b.sweepIdx >= 0) {
         sweepYaw = Math.sin(elapsed * 6.0 + (b.sweepIdx === 0 ? 0 : Math.PI * 0.85)) * 0.145;
       }
@@ -647,9 +782,18 @@ export class ShipUltVFX {
       }
     }
 
+    if (this.prismNode) {
+      this.prismNode.rotation.y += dt * 4.2;
+      this.prismNode.rotation.z += dt * 2.8;
+      this.prismNode.scale.setScalar((0.8 + 0.2 * fadeIn) * (0.94 + 0.08 * Math.sin(elapsed * 16.0)));
+      for (const child of this.prismNode.children) {
+        child.material.opacity = child === this.prismNode.children[1] ? 0.92 * env : 0.58 * env;
+      }
+    }
+
     for (const tr of this.travelRings) {
       const u = (tr.phase + this.age * 1.45) % 1.0;
-      tr.mesh.position.set(0, 0.04, -3.1 - u * 44.0);
+      tr.mesh.position.set(0, 0.04, (tr.startZ ?? -3.1) - u * 44.0);
       tr.mesh.rotation.z = this.age * (tr.phase * 2 > 0.8 ? 4.2 : -4.2) + u * 2.5;
       tr.mesh.scale.setScalar(0.85 + u * 3.4);
       tr.mat.opacity = Math.sin(u * Math.PI) * 0.78 * env;
@@ -704,6 +848,21 @@ export class ShipUltVFX {
         positions[i * 3] = Math.sin(twist) * amp;
         positions[i * 3 + 1] = Math.cos(twist * 2.0) * 0.55;
         positions[i * 3 + 2] = z;
+      } else if (type === 'prism_refraction' && i % 3 === 0) {
+        // 1/3 of Lumina's sparks orbit tightly around the forward focal prism
+        const r = THREE.MathUtils.lerp(2.6, 0.18, u);
+        const ang = sd.angle + this.age * 7.0 + u * 3.8;
+        positions[i * 3] = Math.cos(ang) * r;
+        positions[i * 3 + 1] = 0.08 + Math.sin(u * Math.PI) * 0.45;
+        positions[i * 3 + 2] = -7.15 + Math.sin(ang) * r * 0.65;
+      } else if (type === 'prism_refraction') {
+        // 2/3 of Lumina's sparks stream out along the 7 refracted prism beam angles
+        const fanAngles = [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36];
+        const rayAngle = fanAngles[i % 7];
+        const dist = u * 52.0;
+        positions[i * 3] = -Math.sin(rayAngle) * dist + sd.lane * (0.28 + u * 0.65);
+        positions[i * 3 + 1] = 0.08 + Math.sin(sd.angle + u * 6.0) * 0.48;
+        positions[i * 3 + 2] = -7.15 - Math.cos(rayAngle) * dist;
       } else {
         // High-speed plasma sparks streaming along the beams
         const spreadX =
@@ -744,5 +903,6 @@ export class ShipUltVFX {
     this.auraRings = [];
     this.travelRings = [];
     this.dome = null;
+    this.prismNode = null;
   }
 }

@@ -553,7 +553,7 @@ export class GameEngine {
     const drive = playing && this.weapons.overdriveTimer > 0 ? Math.max(boostAmount, 1.7) : boostAmount;
     const phantom = this.weapons.phantomOverdrive;
     this.playerMesh?.userData.updateSystems?.(this.elapsed, playing && this.weapons.ultActive,
-      drive, playing ? phantom?.power ?? 0 : 0);
+      drive, playing && this.weapons.ultActive ? (phantom?.power ?? 1.0) : 0);
     if (this.playerMesh?.userData?.flames) {
       for (const flame of this.playerMesh.userData.flames) {
         const flicker = 0.82 + Math.random() * 0.38;
@@ -856,10 +856,15 @@ export class GameEngine {
 
     if (this.weapons.beamUltimateActive && this.enemies.enemyBullets.length > 0) {
       // Vaporize incoming bullets near the ultimate beams
+      const isPrism = this.weapons.ultType === 'prism_refraction';
       for (let i = this.enemies.enemyBullets.length - 1; i >= 0; i--) {
         const eb = this.enemies.enemyBullets[i];
-        if (Math.abs(eb.mesh.position.x - this.playerPos.x) < 7.5) {
-          this.vfx.spawnHitSparks(eb.mesh.position, 0x45f8ff);
+        const dz = this.playerPos.z - eb.mesh.position.z;
+        const half = isPrism
+          ? (dz > 5.5 ? Math.min(18.0, 2.8 + (dz - 5.5) * 0.39) : 3.2)
+          : 7.5;
+        if (Math.abs(eb.mesh.position.x - this.playerPos.x) < half) {
+          this.vfx.spawnHitSparks(eb.mesh.position, isPrism ? 0xb874ff : 0x45f8ff);
           this.enemies.removeBulletAt(i);
         }
       }
