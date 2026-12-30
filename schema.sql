@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS events (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   duration INTEGER DEFAULT 0,
   modules TEXT DEFAULT '',
-  threat INTEGER DEFAULT 0
+  threat INTEGER DEFAULT 0,
+  camera TEXT DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);

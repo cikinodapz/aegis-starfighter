@@ -36,7 +36,7 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 - **End-of-task checklist for feature updates:** `npm run build` → verify in headless Chrome (no JS errors, check mobile if UI changed) → `npx wrangler deploy` → `git add . && git commit ... && git push origin main`.
 
 ## 4. Codebase Architecture
-- `index.html`: Shell, Open Graph meta tags, Title Preview, Hangar, 10-Sector Map, Settings, HUD, Pause, Result modals.
+- `index.html`: Shell, Open Graph meta tags, Title Poster, Hangar, 10-Sector Map, Settings, HUD, Pause, Result modals.
 - `src/main.js`: Bootstraps `Storage`, `SoundEngine`, `GameEngine`, `UIManager`, and silent `Telemetry`. Any unlocked `?ship=<id>` can be previewed.
 - `src/worker.js`: Cloudflare Worker handling `/stats` (live analytics HTML dashboard), `POST /api/track`, `POST /api/daily` (files a Daily Run and returns the pilot's standing), `GET /api/analytics`, and `env.ASSETS.fetch(request)`.
 - `src/data/`:
@@ -53,6 +53,7 @@ description: Always-on project context, architecture, gotchas, and deployment gu
   - `EnemyManager.js`: 9 enemy types, wave formations, multi-phase Boss AI (immune on arrival, phases at 66% and 33% HP), and hit-flash handling.
   - `BossSignatures.js`: one scripted move per boss archetype (generator functions, `yield seconds`). The boss takes half damage during it and 1.5x for 2.4 s after.
   - `AsteroidField.js`: rocks on the combat plane that block everyone's fire. The asteroids in `VFXManager.js` are scenery and never collide.
+  - `TitleScene.js`: the title poster (chosen ship against a backlit Omega Leviathan). It frames both hulls inside `#title-stage`, so move that element in CSS to recompose the shot. It borrows the engine's lights and must give them back in `hide()`.
   - `VFXManager.js`: Scrolling starfield, nebula sprites, asteroids, explosion particles, shockwaves, Tesla 3D lightning lines, camera shake.
   - `GameEngine.js`: Three.js loop (`preview` | `hangar` | `playing` | `paused` | `draft` | `victory` | `gameover`), portrait FOV & touch offset, collisions, pickups (`weapon`, `missile_pod`, `tesla_coil`, `nova_bomb`, `shield`, `heal`, `ult`, `overdrive`).
   - `InputManager.js`: Keyboard, mouse, and multi-touch (`activeTouchId` tracking).
@@ -72,3 +73,5 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 9. **Flow slows the enemy clock only:** pass `enemyDt` to anything hostile (enemies, waves) and `dt` to the player.
 10. **Boss hull movement has one owner:** while `boss.anchored` is set the signature move drives the hull; `_endSignature()` hands it back to the patrol. `boss.arriving` is the only sign that a boss is still flying in, never its z position.
 11. **Daily Run randomness is named:** anything that decides waves, bosses or module offers must go through `engine._randomFor(label)`, or pilots stop flying the same run.
+12. **Fonts are one local file:** `public/assets/saira.woff2` feeds three families declared in `index.html` (`Aegis Poster`, `Aegis Display`, `Aegis Text`). Do not add Google Fonts links back.
+13. **Ships look equal in every menu:** no per-ship button or label styles. The only ship-specific touch is the accent colour under the selected name (`--ship`).

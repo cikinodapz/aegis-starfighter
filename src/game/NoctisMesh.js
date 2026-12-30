@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loft } from './ShipGeometry.js';
+import { discTexture } from './InstancedBatch.js';
 
 const TAU = 2 * Math.PI;
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -1114,6 +1115,7 @@ export function buildNoctisMesh() {
   const sparkMat = new THREE.PointsMaterial({
     color: 0xa6f4ff,
     size: 0.14,
+    map: discTexture,
     transparent: true,
     opacity: 0.72,
     blending: THREE.AdditiveBlending,

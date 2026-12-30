@@ -7,6 +7,8 @@ import { ALL_CONTRACTS_BONUS, contractsFor, dailyRun, dailyState, msUntilReset, 
 import { THREAT_NAMES, THREAT_RULES, nextFlight, threatStats, unlockedThreat } from '../data/threat.js';
 import { moduleIcon } from './moduleIcons.js';
 
+const titleCase = (text) => text.toLowerCase().replace(/(^|[\s-])\w/g, (first) => first.toUpperCase());
+
 // A thumb or a held key from the dogfight must not pick a module by accident.
 const DRAFT_INPUT_LOCK = 380;
 const NEXT_RANK = { A: 'S', B: 'A', C: 'B' };
@@ -131,49 +133,48 @@ export class UIManager {
   }
 
   renderTitle(saveData) {
-    const continueBtn = document.getElementById('btn-continue');
-    const continueSub = document.getElementById('continue-sub');
-    const targetSector = getSectorById(
+    const setText = (id, text) => { document.getElementById(id).textContent = text; };
+    const target = getSectorById(
       saveData.hasPlayed ? saveData.lastPlayedSector || saveData.highestUnlockedSector : 1
     );
-
-    continueBtn.querySelector('.btn-label').textContent = saveData.hasPlayed
-      ? 'CONTINUE CAMPAIGN'
-      : 'LAUNCH MISSION';
-    continueSub.textContent = `SECTOR ${String(targetSector.id).padStart(2, '0')} // ${targetSector.name}`;
-    document.getElementById('endless-best-sub').textContent =
-      saveData.bestEndlessWave > 0
-        ? `BEST: W${saveData.bestEndlessWave} • ${(saveData.bestEndlessScore || 0).toLocaleString()}`
-        : 'INFINITE ABYSS';
-    document.getElementById('hangar-credits-sub').textContent = `${saveData.credits} CR`;
     const daily = dailyState(saveData);
     const done = contractsFor(daily.day).filter(({ goal }, i) => daily.progress[i] >= goal).length;
-    document.getElementById('daily-sub').textContent = `${done} / 3 CONTRACTS`;
 
-    const tabsEl = document.getElementById('preview-ship-tabs');
-    tabsEl.innerHTML = '';
-    const unlockedShips = SHIPS.filter((s) => s.unlocked);
-    unlockedShips.forEach((ship) => {
-      const btn = document.createElement('button');
-      btn.className = `ship-pill ${ship.id === saveData.selectedShipId ? 'active' : ''}`;
-      btn.textContent = ship.codename;
-      btn.setAttribute('aria-pressed', String(ship.id === saveData.selectedShipId));
-      if (ship.pilot) btn.classList.add('signature');
-      btn.addEventListener('click', () => this.handlers.onSelectShip(ship.id, 'title'));
-      tabsEl.appendChild(btn);
-    });
+    setText('continue-label', saveData.hasPlayed ? 'Continue' : 'Launch');
+    setText('continue-sub', `Sector ${target.id}, ${titleCase(target.name)}`);
+    setText('sectors-sub', `${saveData.completedSectors.length} of ${SECTORS.length} cleared`);
+    setText('endless-sub', saveData.bestEndlessWave > 0 ? `Best: wave ${saveData.bestEndlessWave}` : 'No record yet');
+    setText('daily-sub', `${done} of 3 contracts`);
+    setText('hangar-credits-sub', `${saveData.credits.toLocaleString('en-US')} credits`);
 
-    const activeShip = getShipById(saveData.selectedShipId);
-    const cardEl = document.getElementById('preview-ship-card');
-    cardEl.innerHTML = `
-      <img class="ship-art-${activeShip.id}" src="${activeShip.image}" alt="${activeShip.name}" />
-      <div class="preview-mini-info">
-        <h4>${activeShip.name}</h4>
-        <p>${activeShip.class}${activeShip.pilot ? ` / ${activeShip.pilot}` : ''}</p>
-        <div class="preview-mini-ult">ULT: ${activeShip.ultimate.shortName}</div>
-        <div class="preview-mini-passive">PASSIVE: ${activeShip.passive.name}</div>
-      </div>
+    const ship = getShipById(saveData.selectedShipId);
+    const tabs = document.getElementById('title-ships');
+    tabs.style.setProperty('--ship', `#${ship.colors.accentGlow.toString(16).padStart(6, '0')}`);
+    if (!tabs.childElementCount) {
+      for (const { id, codename } of SHIPS.filter(({ unlocked }) => unlocked)) {
+        const tab = document.createElement('button');
+        tab.dataset.ship = id;
+        tab.textContent = titleCase(codename);
+        tab.addEventListener('click', () => this.handlers.onSelectShip(id, 'title'));
+        tabs.appendChild(tab);
+      }
+    }
+    for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.ship === ship.id));
+
+    document.getElementById('title-traits').innerHTML = `
+      <span class="trait-class">${ship.class}</span>
+      <span>Ultimate: ${titleCase(ship.ultimate.shortName)}</span>
+      <span>Passive: ${titleCase(ship.passive.name)}</span>
     `;
+  }
+
+  /** First-flight key hints. The CSS animation fades them out. */
+  showControls(visible) {
+    const strip = document.getElementById('hud-controls');
+    strip.classList.add('hidden');
+    if (!visible) return;
+    void strip.offsetWidth;
+    strip.classList.remove('hidden');
   }
 
   renderDaily(saveData) {
@@ -233,7 +234,6 @@ export class UIManager {
         <div class="ship-card-head">
           ${thumbHtml}
           <div>
-            ${ship.pilot ? '<span class="signature-label">Special Issue / 04</span>' : ''}
             <div class="ship-card-title">${ship.name}</div>
             <div class="ship-card-class">${ship.unlocked ? ship.class : ship.unlockHint}</div>
           </div>
@@ -258,7 +258,6 @@ export class UIManager {
 
     const selected = getShipById(saveData.selectedShipId);
     document.getElementById('hangar-3d-caption').innerHTML = `
-      ${selected.pilot ? `<span class="signature-label">Pilot / ${selected.pilot}</span>` : ''}
       <h3>${selected.name}</h3>
       <p>${selected.tagline}</p>
       <p style="color: var(--gold); margin-top: 6px; font-weight: 700;">
@@ -433,6 +432,7 @@ export class UIManager {
     const title = skippable ? 'Skip cinematic [C]' : `Camera View [C]: ${chase ? 'Chase' : 'Tactical'}`;
     if (button.title === title) return;
     button.textContent = label;
+    button.classList.toggle('is-skip', skippable);
     button.title = title;
     button.setAttribute('aria-label', skippable ? 'Skip cinematic' : 'Chase camera');
     if (skippable) button.removeAttribute('aria-pressed');

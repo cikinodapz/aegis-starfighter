@@ -14,80 +14,56 @@
     <meta name="twitter:title" content="AEGIS STARFIGHTER 3D — Play in Browser" />
     <meta name="twitter:description" content="3D deep-space combat shooter with 10 sectors, multi-phase bosses, and progressive weapon evolution." />
     <meta name="twitter:image" content="https://aegis.cikinodapz.dev/assets/ship_valkyrie.jpg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href="./assets/saira.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      /* One variable file, three widths. Descriptor ranges pin the width of each family. */
+      @font-face {
+        font-family: 'Aegis Poster';
+        src: url('./assets/saira.woff2') format('woff2');
+        font-weight: 100 900;
+        font-stretch: 62.5%;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Aegis Display';
+        src: url('./assets/saira.woff2') format('woff2');
+        font-weight: 100 900;
+        font-stretch: 78%;
+        size-adjust: 112%;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Aegis Text';
+        src: url('./assets/saira.woff2') format('woff2');
+        font-weight: 100 900;
+        font-stretch: 85%;
+        size-adjust: 94%;
+        font-display: block;
+      }
+    </style>
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
 
     <div id="ui-root">
-      <!-- TITLE / LIVE 3D PREVIEW SCREEN -->
+      <!-- TITLE POSTER (the 3D scene behind it is TitleScene.js, framed inside #title-stage) -->
       <section id="screen-title" class="screen active">
-        <div class="title-layout">
-          <div class="title-left">
-            <div class="brand-kicker">DEEP SPACE 3D TACTICAL SHOOTER</div>
-            <h1 class="game-title">
-              AEGIS<br />
-              <span>STARFIGHTER</span>
-            </h1>
-            <p class="game-subtitle">
-              Pilot elite orbital fighters across 10 escalating deep-space sectors. Evolve your weapons from basic pulse blasters into an Omega-class cosmic arsenal.
-            </p>
+        <h1 class="title-name">AEGIS <span>STARFIGHTER</span></h1>
 
-            <nav class="menu-stack">
-              <button id="btn-continue" class="btn btn-primary btn-hero">
-                <span class="btn-label">CONTINUE MISSION</span>
-                <span id="continue-sub" class="btn-sub">SECTOR 01 // ORBITAL OUTPOST</span>
-              </button>
+        <nav class="title-menu" aria-label="Main menu">
+          <button id="btn-continue" class="title-launch"><b id="continue-label">Launch</b><small id="continue-sub"></small></button>
+          <button id="btn-play"><b>Sectors</b><small id="sectors-sub"></small></button>
+          <button id="btn-endless"><b>Endless</b><small id="endless-sub"></small></button>
+          <button id="btn-daily"><b>Daily Ops</b><small id="daily-sub"></small></button>
+          <button id="btn-hangar"><b>Hangar</b><small id="hangar-credits-sub"></small></button>
+          <button id="btn-settings"><b>Settings</b><small>Sound, camera</small></button>
+        </nav>
 
-              <button id="btn-play" class="btn btn-secondary">
-                <span class="btn-label">PLAY — SECTOR MAP</span>
-                <span class="btn-sub">10 SECTORS</span>
-              </button>
+        <div id="title-stage" class="title-stage" aria-hidden="true"></div>
 
-              <button id="btn-endless" class="btn btn-endless">
-                <span class="btn-label">ENDLESS SURVIVAL</span>
-                <span id="endless-best-sub" class="btn-sub">INFINITE ABYSS</span>
-              </button>
-
-              <button id="btn-daily" class="btn btn-daily">
-                <span class="btn-label">DAILY OPS</span>
-                <span id="daily-sub" class="btn-sub">0 / 3 CONTRACTS</span>
-              </button>
-
-              <button id="btn-hangar" class="btn btn-secondary">
-                <span class="btn-label">HANGAR &amp; UPGRADES</span>
-                <span id="hangar-credits-sub" class="btn-sub">150 CR</span>
-              </button>
-
-              <button id="btn-settings" class="btn btn-ghost">
-                <span class="btn-label">SETTINGS</span>
-                <span class="btn-sub">AUDIO / CONTROLS / GFX</span>
-              </button>
-            </nav>
-
-            <div class="controls-strip">
-              <div class="ctrl-item"><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> Move</div>
-              <div class="ctrl-item"><kbd>SPACE</kbd> / <kbd>LMB</kbd> Fire</div>
-              <div class="ctrl-item"><kbd>E</kbd> / <kbd>SHIFT</kbd> Ultimate</div>
-              <div class="ctrl-item"><kbd>ESC</kbd> Pause</div>
-            </div>
-          </div>
-
-          <div class="title-right">
-            <div class="preview-badge">
-              <span class="live-dot"></span> LIVE 3D FLIGHT PREVIEW
-            </div>
-            <div class="preview-ship-dock">
-              <div class="dock-label">ACTIVE FIGHTER (<span data-unlocked-count></span> UNLOCKED)</div>
-              <div id="preview-ship-tabs" class="ship-pill-group"></div>
-              <div id="preview-ship-card" class="preview-mini-card"></div>
-            </div>
-          </div>
+        <div class="title-dock">
+          <div id="title-ships" class="title-ships" role="group" aria-label="Choose your ship"></div>
+          <div id="title-traits" class="title-traits"></div>
         </div>
       </section>
 
@@ -212,8 +188,8 @@
             <label class="setting-row inline">
               <span>Combat Camera</span>
               <select id="opt-camera" class="sci-select">
-                <option value="tactical">Tactical (Top View)</option>
-                <option value="chase">Chase (Rear View)</option>
+                <option value="tactical">Tactical (Recommended)</option>
+                <option value="chase">Chase (Cinematic)</option>
               </select>
             </label>
 
@@ -295,6 +271,18 @@
           <div id="hud-banner-sub" class="banner-sub">MK-III TRIPLE SPREAD</div>
         </div>
 
+        <!-- FIRST FLIGHT CONTROLS (Sector 1, until it is cleared) -->
+        <div id="hud-controls" class="hud-controls hidden">
+          <div class="keys">
+            <span><kbd>WASD</kbd> Move</span>
+            <span><kbd>SPACE</kbd> Fire</span>
+            <span><kbd>E</kbd> Ultimate</span>
+            <span><kbd>C</kbd> Camera</span>
+            <span><kbd>ESC</kbd> Pause</span>
+          </div>
+          <div class="touch">Drag to steer and fire. Tap your Ultimate when it is full.</div>
+        </div>
+
         <div class="hud-bottom">
           <div class="hud-weapon-panel">
             <div class="weapon-row">
@@ -351,6 +339,13 @@
             <button id="btn-pause-restart" class="btn btn-secondary">RESTART SECTOR</button>
             <button id="btn-pause-settings" class="btn btn-secondary">SETTINGS</button>
             <button id="btn-pause-quit" class="btn btn-ghost">ABORT TO MENU</button>
+          </div>
+          <div class="keys pause-keys">
+            <span><kbd>WASD</kbd> Move</span>
+            <span><kbd>SPACE</kbd> Fire</span>
+            <span><kbd>E</kbd> Ultimate</span>
+            <span><kbd>C</kbd> Camera</span>
+            <span><kbd>ESC</kbd> Pause</span>
           </div>
         </div>
       </section>

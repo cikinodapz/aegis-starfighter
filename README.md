@@ -29,7 +29,7 @@
 
 - **Pure Procedural 3D Space Combat (Three.js)** — Custom multi-part 3D starfighters, metallic brushed-armor bump textures, volumetric dual-layer thruster plumes, parallax starfields, drifting nebulae, 3D asteroids, shockwaves, and jagged 3D Tesla chain-lightning arcs.
 - **Simple Controls, Deep Action** — Smooth 4-way movement with dynamic 3D banking/roll, rapid fire, and screen-clearing ship-specific **Ultimates**. Full **Desktop (Keyboard/Mouse)** and **Mobile Touch** support with finger-offset steering and portrait-adaptive 3D FOV.
-- **6 Unlocked Playable Starfighters** — Switch live on the 3D Title Preview or inspect them in the interactive 360° Hangar turntable.
+- **6 Unlocked Playable Starfighters** — Switch live on the 3D title poster or inspect them in the interactive 360° Hangar turntable.
 - **8-Tier Diverse Weapon Evolution (`MK-I` → `MK-VIII OMEGA`)** — Evolve far beyond extra bullets: unlock **AoE Homing Missiles**, **Piercing Hyper-Railguns**, **Chain-Lightning Tesla Arcs**, **Nova Cluster Shrapnel Bombs**, and **Autonomous Combat Wing-Drones**.
 - **10 Escalating Deep-Space Sectors & Multi-Phase Bosses** — 9 enemy archetypes and 10 Sector Bosses featuring 5 distinct 3D dreadnought architectures and **three combat phases** that escalate at 66% and 33% HP.
 - **Overclock Draft** — Time stops twice per sector (and after every third Endless wave) to offer three of 16 modules, from ricocheting bolts to a glass cannon. Every run becomes a different build.
@@ -70,8 +70,8 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/media/preview_title.png" alt="Live 3D Flight Preview Title Screen" width="100%" /><br/>
-      <sub><strong>Live 3D Flight Preview (Valkyrie MK-I)</strong> — Switch ships & jump straight in</sub>
+      <img src="docs/media/preview_title.png" alt="Title screen: the chosen ship facing the Omega Leviathan" width="100%" /><br/>
+      <sub><strong>Title Screen (Valkyrie MK-I)</strong> — Rendered live in 3D. Switch ships & jump straight in</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/media/preview_hangar.png" alt="Interactive 3D Hangar and Permanent Upgrades" width="100%" /><br/>

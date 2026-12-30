@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 import { dayKey } from '../src/data/daily.js';
 
 const schema = fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
-const migrations = ['001_events_duration', '002_modules_threat_daily']
+const migrations = ['001_events_duration', '002_modules_threat_daily', '003_camera']
   .map((name) => fs.readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'));
 
 /** The slice of the D1 API the worker uses, on top of an in-memory SQLite database. */
@@ -31,7 +31,7 @@ const fileDaily = async (env, visitorId, score, day = dayKey()) => (await worker
 for (const [name, prepare] of [
   ['a fresh database', (db) => db.exec(schema)],
   ['a migrated live database', (db) => {
-    const old = schema.replace(/,\s*duration INTEGER DEFAULT 0,\s*modules TEXT DEFAULT '',\s*threat INTEGER DEFAULT 0/, '')
+    const old = schema.replace(/,\s*duration INTEGER DEFAULT 0,\s*modules TEXT DEFAULT '',\s*threat INTEGER DEFAULT 0,\s*camera TEXT DEFAULT ''/, '')
       .replace(/-- One row per pilot[\s\S]*$/, '');
     assert.notEqual(old, schema);
     db.exec(old);
@@ -94,6 +94,10 @@ test('a Daily Run keeps each pilot\'s best score and reports who it beats', asyn
   await track(env, { eventType: 'game_start', threat: 99 });
   const stats = await (await worker.fetch(new Request('https://game.test/api/analytics'), env)).json();
   assert.deepEqual(stats.threat, [{ threat: 2, starts: 1, clears: 1 }, { threat: 5, starts: 1, clears: 0 }]);
+  await track(env, { eventType: 'sector_clear', duration: 60, camera: 'chase' });
+  await track(env, { eventType: 'game_over', duration: 30, camera: '<script>' });
+  const { camera } = await (await worker.fetch(new Request('https://game.test/api/analytics'), env)).json();
+  assert.deepEqual(camera.map(({ camera: view, runs, avgDuration }) => ({ view, runs, avgDuration })), [{ view: 'chase', runs: 1, avgDuration: 60 }]);
   assert.deepEqual(stats.daily[0], { day: dayKey(), pilots: 2, topScore: 5000 });
   db.close();
 });

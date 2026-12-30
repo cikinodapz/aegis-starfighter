@@ -77,7 +77,7 @@ const ui = new UIManager({
     ui.setPauseVisible(false);
     ui.showScreen('title');
     ui.renderTitle(saveData);
-    engine.enterPreview(saveData.selectedShipId, saveData.lastPlayedSector || 1);
+    engine.enterTitle(saveData.selectedShipId);
   },
 
   onSelectShip(shipId, fromScreen) {
@@ -186,7 +186,7 @@ const ui = new UIManager({
     ui.setCombatCamera(engine.cameraMode);
     ui.showScreen('title');
     ui.renderTitle(saveData);
-    engine.enterPreview(saveData.selectedShipId, 1);
+    engine.enterTitle(saveData.selectedShipId);
   }
 });
 
@@ -302,6 +302,7 @@ function trackRun(eventType, result) {
     rank: result.rank,
     duration: result.duration,
     threat: result.threat || 0,
+    camera: engine.cameraMode,
     modules: Object.keys(result.modules || {}).join(' ')
   });
 }
@@ -365,6 +366,7 @@ function startSector(sectorId, threat = 0) {
   ui.setPauseVisible(false);
   ui.clearFloats();
   ui.showScreen('hud');
+  ui.showControls(sectorId === 1 && !saveData.completedSectors.includes(1));
   engine.startSector(sectorId, saveData, { cinematicEnvironment, threat });
   Telemetry.track('game_start', {
     shipId: saveData.selectedShipId,
@@ -426,6 +428,6 @@ if (SHIPS.some((ship) => ship.unlocked && ship.id === urlShip)) {
 }
 ui.showScreen('title');
 ui.renderTitle(saveData);
-engine.enterPreview(saveData.selectedShipId, saveData.lastPlayedSector || 1);
+engine.enterTitle(saveData.selectedShipId);
 Telemetry.track('page_view');
 setTimeout(() => engine.prewarm(), 700);

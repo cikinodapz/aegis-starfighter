@@ -162,8 +162,8 @@ export class VFXManager {
 
     const astCount =
       this.graphicsQuality === 'low'
-        ? Math.max(4, Math.floor((theme.asteroidCount || 12) * 0.5))
-        : theme.asteroidCount || 14;
+        ? Math.floor((theme.asteroidCount ?? 12) * 0.5)
+        : theme.asteroidCount ?? 14;
 
     for (let i = 0; i < astCount; i++) {
       const radius = 0.8 + Math.random() * 2.2;

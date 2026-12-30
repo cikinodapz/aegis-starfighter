@@ -217,6 +217,10 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
       <div id="threat-bars" class="empty">Loading...</div>
     </div>
     <div class="card">
+      <h2>COMBAT CAMERA</h2>
+      <div id="camera-bars" class="empty">Loading...</div>
+    </div>
+    <div class="card">
       <h2>DAILY RUN (LAST 7 DAYS)</h2>
       <div id="daily-bars" class="empty">Loading...</div>
     </div>
@@ -327,6 +331,12 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
           value: t.starts,
           display: \`\${t.starts} plays / \${t.clears} clears\`
         })), 'gold');
+
+        renderBars('camera-bars', (d.camera || []).map(c => ({
+          label: c.camera.toUpperCase() + ' / ' + c.device,
+          value: c.runs,
+          display: c.avgDuration ? \`\${c.runs} runs / avg \${Math.round(c.avgDuration)}s\` : \`\${c.runs} runs\`
+        })));
 
         renderBars('daily-bars', (d.daily || []).map(day => ({
           label: day.day,
@@ -450,12 +460,13 @@ export default {
           const duration = Math.max(0, Math.min(36000, Math.floor(Number(body.duration) || 0)));
           const modules = sanitizeText(body.modules || '', 300);
           const threat = Math.max(0, Math.min(MAX_THREAT, Math.floor(Number(body.threat) || 0)));
+          const camera = ['tactical', 'chase'].includes(body.camera) ? body.camera : '';
 
           await env.DB.prepare(
-            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device, duration, modules, threat)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device, duration, modules, threat, camera)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device, duration, modules, threat)
+            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device, duration, modules, threat, camera)
             .run();
         }
 
@@ -576,6 +587,7 @@ export default {
           outcomesRes,
           modulesRes,
           threatRes,
+          cameraRes,
           dailyRes
         ] = await Promise.all([
           env.DB.prepare(
@@ -664,6 +676,13 @@ export default {
              ORDER BY threat ASC`
           ).all(),
           env.DB.prepare(
+            `SELECT camera, device, COUNT(*) AS runs, AVG(NULLIF(duration, 0)) AS avgDuration
+             FROM events
+             WHERE camera != ''
+             GROUP BY camera, device
+             ORDER BY runs DESC`
+          ).all(),
+          env.DB.prepare(
             'SELECT day, COUNT(*) AS pilots, MAX(score) AS topScore FROM daily_runs GROUP BY day ORDER BY day DESC LIMIT 7'
           ).all()
         ]);
@@ -688,6 +707,7 @@ export default {
           outcomes: outcomesRes.results || [],
           modules: tallyModules(modulesRes.results || []),
           threat: threatRes.results || [],
+          camera: cameraRes.results || [],
           daily: dailyRes.results || []
         });
       } catch (err) {

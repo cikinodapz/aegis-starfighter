@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { discTexture } from './InstancedBatch.js';
 
 /**
  * Noctis-style 3-layer volumetric NOS plasma + vapor wake ShaderMaterial.
@@ -125,6 +126,7 @@ export function createNosParticleWake(anchors, colorHex = 0xa6f4ff, count = 24, 
   const mat = new THREE.PointsMaterial({
     color: colorHex,
     size,
+    map: discTexture,
     transparent: true,
     opacity: 0.72,
     blending: THREE.AdditiveBlending,

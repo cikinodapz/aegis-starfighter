@@ -9,6 +9,7 @@ import { randomFrom } from '../data/daily.js';
 import { threatStats } from '../data/threat.js';
 import { buildPlayerShipMesh } from './ShipBuilder.js';
 import { AsteroidField } from './AsteroidField.js';
+import { TITLE_THEME, TitleScene } from './TitleScene.js';
 import { EXPOSED_DAMAGE } from './BossSignatures.js';
 import { enemyMeshes, pickupMeshes } from './MeshPool.js';
 import { VFXManager } from './VFXManager.js';
@@ -30,6 +31,21 @@ const COMBO_WINDOW = 3.8;
 const CRITICAL_HULL = 0.3;
 const DRAFT_SLOWDOWN = 0.35;
 const DRAFT_RAMP = 0.8;
+
+const hullBox = new THREE.Box3();
+const partBox = new THREE.Box3();
+
+/** Measures solid parts only: plumes, beams and hidden Ultimate rigs would inflate the box. */
+function hullHalfSpan(mesh) {
+  hullBox.makeEmpty();
+  mesh.updateWorldMatrix(true, true);
+  mesh.traverseVisible((part) => {
+    if (!part.isMesh || [].concat(part.material).some((mat) => mat.transparent)) return;
+    part.geometry.computeBoundingBox();
+    hullBox.union(partBox.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld));
+  });
+  return Math.max(hullBox.max.x - mesh.position.x, mesh.position.x - hullBox.min.x);
+}
 
 export class GameEngine {
   constructor(canvas, sound, callbacks = {}) {
@@ -85,6 +101,13 @@ export class GameEngine {
     this.rimLight = new THREE.DirectionalLight(0x38a2ff, 1.35);
     this.rimLight.position.set(-20, 14, -22);
     this.scene.add(this.rimLight);
+
+    this.title = new TitleScene(this.scene, {
+      ambient: this.ambientLight,
+      hemi: this.hemiLight,
+      dir: this.dirLight,
+      rim: this.rimLight
+    }, document.getElementById('title-stage'));
 
     // Subsystems
     this.vfx = new VFXManager(this.scene);
@@ -366,6 +389,10 @@ export class GameEngine {
     this.playerMesh.position.copy(this.playerPos);
     this.scene.add(this.playerMesh);
 
+    // Half the wingspan, so the title camera can fit any hull.
+    this.playerHull.rotation.set(0, 0, 0);
+    this.playerHalfSpan = hullHalfSpan(this.playerMesh);
+
     // Subtle energy hit-shield shell on player
     this.playerShieldDome = new THREE.Mesh(
       new THREE.SphereGeometry(2.1, 18, 12),
@@ -386,7 +413,22 @@ export class GameEngine {
     this.weapons.shipDef = this.shipDef;
   }
 
+  /** The title poster. Sector and Daily screens use enterPreview() instead. */
+  enterTitle(shipId) {
+    this.enterPreview(shipId);
+    this._applySectorTheme(TITLE_THEME);
+    this.vfx.setCinematicAmbient(true);
+    this.title.show();
+  }
+
+  _leaveTitle() {
+    if (!this.title.active) return;
+    this.title.hide();
+    this.vfx.setCinematicAmbient(false);
+  }
+
   enterPreview(shipId, sectorId = 1) {
+    this._leaveTitle();
     this._clearSectorEnvironment();
     this.asteroids.reset();
     this.mode = 'preview';
@@ -403,6 +445,8 @@ export class GameEngine {
   }
 
   enterHangar(shipId) {
+    if (this.title.active) this._applySectorAtmosphere(this.currentSector);
+    this._leaveTitle();
     this._clearSectorEnvironment();
     this.asteroids.reset();
     this.mode = 'hangar';
@@ -480,6 +524,7 @@ export class GameEngine {
   }
 
   _resetRunState(saveData) {
+    this._leaveTitle();
     this._clearSectorEnvironment();
     this.saveData = saveData;
     this.settings = saveData.settings;
@@ -866,7 +911,17 @@ export class GameEngine {
     this.hitstopCooldown = 0.35;
   }
 
+  _updateTitle(dt) {
+    this.vfx.update(dt, 1.15);
+    this._animateThrusters(1.25, dt);
+    this.title.frame(this.camera, this.playerMesh, this.playerHalfSpan, this.elapsed, this.reducedMotion.matches);
+  }
+
   _updatePreview(dt) {
+    if (this.title.active) {
+      this._updateTitle(dt);
+      return;
+    }
     this.vfx.update(dt, 1.15);
 
     // Dynamic cinematic space cruise for the landing preview

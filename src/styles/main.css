@@ -12,8 +12,8 @@
   --purple: #b54dff;
   --text: #eef6ff;
   --muted: #8ea7c7;
-  --font-display: 'Orbitron', system-ui, sans-serif;
-  --font-body: 'Rajdhani', system-ui, sans-serif;
+  --font-display: 'Aegis Display', system-ui, sans-serif;
+  --font-body: 'Aegis Text', system-ui, sans-serif;
 }
 
 * {
@@ -172,187 +172,387 @@ body {
   letter-spacing: 0.08em;
 }
 
-/* ===== TITLE / LIVE PREVIEW SCREEN ===== */
+/* ===== TITLE POSTER ===== */
 #screen-title {
-  background: linear-gradient(90deg, rgba(4, 9, 22, 0.84) 0%, rgba(4, 9, 22, 0.34) 48%, rgba(4, 9, 22, 0.14) 100%);
-  padding: clamp(20px, 4vw, 48px);
+  --ink: #f1ede4;
+  --dim: #aaa49b;
+  --ember: #ff6a3d;
+  --line: rgba(241, 237, 228, 0.22);
+  grid-template: 'name stage' auto 'menu stage' 1fr 'dock dock' auto / minmax(300px, 27vw) 1fr;
+  column-gap: 20px;
+  padding: clamp(24px, 5.4vh, 60px) clamp(28px, 4vw, 72px) clamp(18px, 3.6vh, 40px);
+  color: var(--ink);
+  background:
+    linear-gradient(90deg, rgba(11, 9, 12, 0.8), transparent 42%),
+    linear-gradient(0deg, rgba(11, 9, 12, 0.88), transparent 24%);
 }
 
-.title-layout {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: stretch;
-  gap: 24px;
+#screen-title.active {
+  display: grid;
 }
 
-.title-left {
-  width: min(440px, 100%);
+#screen-title button {
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#screen-title button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.title-name {
+  grid-area: name;
+  font: 900 clamp(5.4rem, 18.5vh, 11rem) / 0.76 'Aegis Poster', sans-serif;
+  letter-spacing: -0.005em;
+  margin-left: -0.03em;
+}
+
+.title-name span {
+  display: block;
+  margin: 0.32em 0 0 0.09em;
+  font-size: 0.39em;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.075em;
+}
+
+.title-menu {
+  grid-area: menu;
+  align-self: start;
+  justify-self: start;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  margin-top: clamp(20px, 6vh, 64px);
+}
+
+.title-menu button {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: clamp(3px, 0.8vh, 9px) 0;
+}
+
+.title-menu b {
+  font: 600 clamp(1.45rem, 3.8vh, 2.3rem) / 1.1 'Aegis Poster', sans-serif;
+  letter-spacing: 0.02em;
+  color: #cfcac1;
+  transition: color 0.14s ease;
+}
+
+.title-menu small {
+  font: 500 0.95rem var(--font-body);
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.title-menu button:hover b,
+.title-menu button:focus-visible b {
+  color: #fff;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+}
+
+#screen-title .title-launch {
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: clamp(8px, 2vh, 22px);
+  padding: 2px 28px 2px 18px;
+  border-left: 5px solid var(--ember);
+  transition: border-width 0.14s ease, padding 0.14s ease;
+}
+
+#screen-title .title-launch:hover {
+  border-left-width: 13px;
+  padding-left: 10px;
+}
+
+.title-menu .title-launch b {
+  font-size: clamp(2.5rem, 7vh, 4.2rem);
+  font-weight: 800;
+  line-height: 0.95;
+  color: var(--ink);
+}
+
+/* The growing ember bar is its hover cue */
+.title-menu button.title-launch:hover b {
+  text-decoration: none;
+}
+
+.title-menu .title-launch small {
+  font-size: 1.06rem;
+  color: #ddd8ce;
+}
+
+.title-stage {
+  grid-area: stage;
+  pointer-events: none;
+}
+
+.title-dock {
+  grid-area: dock;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 36px;
+  padding-top: clamp(8px, 1.6vh, 18px);
+  border-top: 1px solid var(--line);
+}
+
+.title-ships {
+  display: flex;
+  gap: clamp(14px, 1.9vw, 30px);
+}
+
+.title-ships button {
+  padding: 4px 0 7px;
+  border-bottom: 3px solid transparent !important;
+  font: 600 1.32rem 'Aegis Poster', sans-serif;
+  letter-spacing: 0.03em;
+  color: var(--dim) !important;
+}
+
+.title-ships button:hover {
+  color: var(--ink) !important;
+}
+
+.title-ships button[aria-pressed='true'] {
+  color: var(--ink) !important;
+  border-color: var(--ship) !important;
+}
+
+.title-traits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 26px;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+@media (max-width: 1100px) {
+  .trait-class {
+    display: none;
+  }
+}
+
+@media (max-width: 820px) {
+  #screen-title {
+    grid-template: 'name' auto 'stage' minmax(150px, 1fr) 'dock' auto 'menu' auto / 100%;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+    overflow: hidden auto;
+    background: linear-gradient(180deg, rgba(11, 9, 12, 0.5), transparent 24%, transparent 52%, rgba(11, 9, 12, 0.94) 72%);
+  }
+
+  .title-name {
+    font-size: clamp(4.4rem, min(26vw, 13.5vh), 9rem);
+  }
+
+  .title-stage {
+    margin: 0 -20px;
+  }
+
+  .title-dock {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .title-ships {
+    justify-content: space-between;
+    gap: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .title-ships button {
+    min-height: 44px;
+    margin-bottom: -1px;
+    padding: 8px 0 6px;
+    font-size: clamp(0.98rem, 4.5vw, 1.4rem);
+  }
+
+  .title-traits {
+    justify-content: flex-start;
+    padding-top: 7px;
+    font-size: 0.92rem;
+  }
+
+  .title-menu {
+    justify-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0 12px;
+    margin-top: 14px;
+  }
+
+  .title-menu button {
+    flex-direction: column;
+    gap: 0;
+    min-height: 52px;
+    padding: 5px 0;
+  }
+
+  .title-menu b {
+    font-size: 1.5rem;
+  }
+
+  .title-menu small {
+    font-size: 0.84rem;
+  }
+
+  #screen-title .title-launch {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
+  }
+
+  .title-menu .title-launch b {
+    font-size: 2.7rem;
+  }
+
+  .title-menu .title-launch small {
+    font-size: 1rem;
+  }
+}
+
+/* Phones held sideways */
+@media (max-height: 520px) and (min-width: 560px) {
+  #screen-title {
+    grid-template: 'name stage' auto 'menu stage' 1fr 'dock dock' auto / minmax(270px, 38vw) 1fr;
+    padding: 16px max(24px, env(safe-area-inset-right)) 8px max(24px, env(safe-area-inset-left));
+    overflow: hidden auto;
+  }
+
+  .title-name {
+    font-size: clamp(3rem, 19vh, 5rem);
+  }
+
+  .title-stage {
+    margin: 0;
+  }
+
+  .title-menu {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 26px;
+    margin-top: 12px;
+  }
+
+  .title-menu button {
+    min-height: 40px;
+    align-items: center;
+    flex-direction: row;
+    padding: 0;
+  }
+
+  .title-menu button:not(.title-launch) small,
+  .title-traits {
+    display: none;
+  }
+
+  .title-menu b {
+    font-size: 1.4rem;
+  }
+
+  #screen-title .title-launch {
+    grid-column: 1 / -1;
+    align-items: flex-start;
+    flex-direction: column;
+    margin-bottom: 6px;
+  }
+
+  .title-menu .title-launch b {
+    font-size: 2rem;
+  }
+
+  .title-ships {
+    justify-content: flex-start;
+    gap: 22px;
+    border: 0;
+  }
+
+  .title-ships button {
+    min-height: 40px;
+    font-size: 1.15rem;
+  }
+
+  .title-dock {
+    padding-top: 2px;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* ===== CONTROL HINTS (first flight + pause menu) ===== */
+.keys {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 16px;
+  gap: 8px 18px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: #c9d6e6;
 }
 
-.brand-kicker {
-  font-family: var(--font-display);
-  font-size: 0.74rem;
-  letter-spacing: 0.26em;
-  color: var(--cyan);
+.keys kbd {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: #dfe8f2;
+  color: #0a1220;
+  font: 700 0.72rem / 1.5 var(--font-display);
 }
 
-.game-title {
-  font-family: var(--font-display);
-  font-size: clamp(2.2rem, 4.8vw, 3.7rem);
-  font-weight: 900;
-  line-height: 1.02;
-  letter-spacing: 0.05em;
-  text-shadow: 0 0 32px rgba(0, 210, 255, 0.35);
+.pause-keys {
+  margin-top: 16px;
 }
 
-.game-title span {
-  background: linear-gradient(90deg, #ffffff, #45e8ff 65%, #3d9bff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+.hud-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  width: min(640px, 100vw - 640px); /* Between the weapon and Ultimate panels */
+  text-align: center;
+  text-shadow: 0 1px 6px #000;
+  pointer-events: none;
+  opacity: 0;
+  animation: controlsHint 9s ease 2.6s;
 }
 
-.game-subtitle {
-  font-size: 1.04rem;
-  line-height: 1.45;
-  color: var(--muted);
-  max-width: 400px;
+@keyframes controlsHint {
+  0%, 100% { opacity: 0; }
+  6%, 88% { opacity: 1; }
 }
 
+.hud-controls .touch {
+  display: none;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .hud-controls { bottom: 24%; width: 90vw; }
+  .hud-controls .touch { display: block; }
+  .keys { display: none; }
+}
+
+/* Phones pick the camera in Settings. The button only returns to skip an Ultimate cinematic. */
+@media (max-width: 820px), (max-height: 520px) {
+  #btn-hud-camera:not(.is-skip) { display: none; }
+}
+
+/* ===== SHARED MENU PIECES ===== */
 .menu-stack {
   display: flex;
   flex-direction: column;
   gap: 10px;
   margin-top: 6px;
-}
-
-.btn-hero {
-  padding: 16px 20px;
-}
-
-.controls-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin-top: 10px;
-  padding: 10px 14px;
-  border-radius: 6px;
-  background: rgba(6, 13, 28, 0.64);
-  border: 1px solid rgba(110, 175, 255, 0.18);
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
-.ctrl-item kbd {
-  font-family: var(--font-display);
-  font-size: 0.72rem;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(0, 229, 255, 0.14);
-  border: 1px solid rgba(0, 229, 255, 0.35);
-  color: var(--text);
-}
-
-.title-right {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-end;
-  pointer-events: none;
-}
-
-.title-right > * {
-  pointer-events: auto;
-}
-
-.preview-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  font-family: var(--font-display);
-  font-size: 0.7rem;
-  letter-spacing: 0.14em;
-  background: rgba(6, 16, 36, 0.72);
-  border: 1px solid rgba(0, 229, 255, 0.35);
-  color: var(--cyan);
-}
-
-.live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 10px var(--green);
-  animation: pulseDot 1.6s infinite;
-}
-
-@keyframes pulseDot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.75); }
-}
-
-.preview-ship-dock {
-  width: min(452px, 100%);
-  padding: 14px;
-  border-radius: 10px;
-  background: var(--glass);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(12px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.dock-label {
-  font-family: var(--font-display);
-  font-size: 0.68rem;
-  letter-spacing: 0.14em;
-  color: var(--muted);
-}
-
-.ship-pill-group {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(max-content, 1fr));
-  gap: 5px;
-}
-
-.ship-pill {
-  padding: 8px 4px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: rgba(12, 24, 48, 0.65);
-  color: var(--muted);
-  font-family: var(--font-display);
-  font-size: 0.6rem;
-  text-align: center;
-  cursor: pointer;
-  transition: 0.16s ease;
-  white-space: nowrap;
-}
-
-.ship-pill.active {
-  background: rgba(0, 200, 255, 0.24);
-  border-color: var(--cyan);
-  color: var(--text);
-  box-shadow: 0 0 14px rgba(0, 229, 255, 0.28);
-}
-
-.ship-pill.signature {
-  border-color: #979bdd;
-  color: #d9dcff;
-}
-
-.ship-pill.signature.active {
-  background: linear-gradient(120deg, #183c70, #343358);
-  box-shadow: inset 0 -2px #97bbff;
 }
 
 .preview-mini-card {
@@ -389,13 +589,6 @@ body {
 
 .showcase-caption .passive-line {
   color: var(--green);
-  font-weight: 700;
-}
-
-.preview-mini-ult {
-  margin-top: 6px;
-  font-size: 0.74rem;
-  color: var(--gold);
   font-weight: 700;
 }
 
@@ -547,15 +740,6 @@ body {
   font: inherit;
   color: inherit;
   text-align: left;
-}
-
-.signature-label {
-  display: block;
-  margin-bottom: 3px;
-  font: 700 0.59rem var(--font-display);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #bbbfff;
 }
 
 .ship-card:hover:not(.locked) {
@@ -846,17 +1030,6 @@ body {
 }
 
 /* ===== DAILY OPS ===== */
-.btn-daily {
-  background: rgba(255, 196, 61, 0.12);
-  border-color: rgba(255, 196, 61, 0.55);
-}
-
-.btn-daily:hover:not(:disabled) {
-  background: rgba(255, 196, 61, 0.22);
-  border-color: var(--gold);
-}
-
-.btn-daily .btn-sub { color: var(--gold); }
 
 .daily-body {
   flex: 1;
@@ -2036,105 +2209,6 @@ body {
   }
 
   /* ----- TITLE SCREEN: Clean top header, OPEN 3D fighter window in center, compact dock at bottom! ----- */
-  #screen-title {
-    background: linear-gradient(
-      180deg,
-      rgba(4, 9, 22, 0.78) 0%,
-      rgba(4, 9, 22, 0.08) 32%,
-      rgba(4, 9, 22, 0.15) 56%,
-      rgba(4, 9, 22, 0.92) 82%
-    );
-    padding: max(14px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom));
-    overflow-y: auto;
-    overflow-x: hidden;
-    align-items: stretch;
-  }
-
-  .title-layout {
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 10px;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    min-height: 100%;
-    height: auto;
-  }
-
-  .title-left {
-    width: 100%;
-    display: contents;
-  }
-
-  .brand-kicker {
-    order: 1;
-    font-size: 0.58rem;
-    letter-spacing: 0.14em;
-    text-align: center;
-  }
-
-  .game-title {
-    order: 2;
-    font-size: clamp(1.5rem, 6.8vw, 2.15rem);
-    text-align: center;
-    line-height: 1.04;
-    letter-spacing: 0.03em;
-    word-break: break-word;
-  }
-
-  .game-title br {
-    display: inline;
-  }
-
-  .game-title span {
-    margin-left: 0;
-  }
-
-  .game-subtitle {
-    display: none;
-  }
-
-  /* Reserve clear middle window for the 3D starfighter preview! */
-  .title-right {
-    order: 3;
-    flex: 1;
-    min-height: 200px;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    gap: 12px;
-  }
-
-  .preview-badge {
-    font-size: 0.6rem;
-    padding: 5px 11px;
-  }
-
-  .preview-ship-dock {
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    padding: 10px 12px;
-    gap: 8px;
-    background: rgba(7, 15, 32, 0.72);
-  }
-
-  .dock-label {
-    display: none;
-  }
-
-  .ship-pill-group {
-    gap: 4px;
-  }
-
-  .ship-pill {
-    min-height: 38px;
-    font-size: 0.53rem;
-    padding: 6px 3px;
-  }
-
   .preview-mini-card {
     min-width: 0;
   }
@@ -2161,7 +2235,6 @@ body {
     font-size: 0.72rem;
   }
 
-  .preview-mini-ult,
   .preview-mini-passive {
     font-size: 0.66rem;
     margin-top: 1px;
@@ -2183,11 +2256,6 @@ body {
     max-width: 100%;
   }
 
-  #btn-continue {
-    grid-column: 1 / -1;
-    padding: 12px 14px;
-  }
-
   .btn {
     min-height: 46px;
     padding: 9px 11px;
@@ -2197,13 +2265,6 @@ body {
     gap: 2px;
     min-width: 0;
     overflow: hidden;
-  }
-
-  #btn-continue {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
   }
 
   .btn-label {
@@ -2226,14 +2287,6 @@ body {
     max-width: 100%;
   }
 
-  #btn-settings {
-    grid-column: 1 / -1;
-    min-height: 40px;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-
   /* The next action stays in reach however long the report gets */
   .result-actions {
     position: sticky;
@@ -2245,11 +2298,6 @@ body {
 
   .result-kicker { letter-spacing: 0.12em; }
   .result-title { font-size: 1.3rem !important; }
-
-  /* Hide desktop keyboard legend on mobile (touch is drag + auto-fire) */
-  .controls-strip {
-    display: none;
-  }
 
   /* ----- HANGAR ON MOBILE: Open 3D turntable on top, clean scrollable roster & upgrades below ----- */
   #screen-hangar,
@@ -2619,21 +2667,6 @@ body {
     overflow-y: auto;
     padding: 18px;
   }
-}
-
-@media (max-width: 420px) {
-  .ship-pill-group {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-/* Short laptop windows: keep the whole title menu on screen */
-@media (min-width: 821px) and (max-height: 740px) {
-  .title-left { gap: 10px; }
-  .title-left .game-subtitle { display: none; }
-  .menu-stack { gap: 8px; }
-  .menu-stack .btn:not(.btn-hero) { padding-block: 10px; }
-  .btn-hero { padding-block: 12px; }
 }
 
 /* Phones held sideways: everything has to fit above the fold */
