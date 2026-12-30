@@ -4,7 +4,17 @@ import { buildWingDroneMesh } from './ShipBuilder.js';
 import { PhantomOverdrive } from './PhantomOverdrive.js';
 import { PhantomVFX } from './PhantomVFX.js';
 import { ShipUltVFX } from './ShipUltVFX.js';
+import { BALANCE } from '../data/balance.js';
+import { InstancedBatch, glowMaterial, softGlowTexture } from './InstancedBatch.js';
 import { RETURN_COLOR, VECTOR_REVERSAL, VectorReversal, vectorInterceptTime } from './VectorReversal.js';
+
+const BOLT_LOOK = {
+  bolt: { stretch: 1.25, glowWidth: 1.25, glowLength: 3.6 },
+  lance: { stretch: 1.2, glowWidth: 1.2, glowLength: 4.2 },
+  rail: { stretch: 1.25, glowWidth: 2.3, glowLength: 10.5 },
+  reversal: { stretch: 1, glowWidth: 1.8, glowLength: 3.6 }
+};
+const WHITE = new THREE.Color(0xffffff);
 
 export class WeaponSystem {
   constructor(scene, sound, vfx) {
@@ -66,6 +76,52 @@ export class WeaponSystem {
     this.rocketCoreGeo.rotateX(Math.PI / 2);
     this.rocketPlumeGeo = new THREE.ConeGeometry(0.25, 1.35, 8);
     this.rocketPlumeGeo.rotateX(Math.PI / 2);
+    this.missileTailGeo = new THREE.ConeGeometry(0.14, 0.75, 6);
+    this.bombRingGeo = new THREE.TorusGeometry(0.62, 0.07, 6, 14);
+
+    const flat = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    this.ordnanceMats = {
+      missile: flat(0xffaa2b),
+      missileTail: glowMaterial({ color: 0xff4518, opacity: 0.85 }),
+      bomb: flat(0xff3b6e),
+      bombRing: flat(0xffd24c),
+      rocketHull: flat(0x3b485e),
+      rocketNose: flat(0xff3b1f),
+      rocketBand: flat(0xffcc33),
+      rocketFin: flat(0xff7b24),
+      rocketPlume: glowMaterial({ color: 0xff922b, opacity: 0.9 })
+    };
+
+    // Primary fire is instanced: a hot core per bolt style plus one shared soft streak around all of them.
+    const core = () => new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
+    this.boltBatches = {
+      bolt: new InstancedBatch(scene, this.boltGeo, core(), 420, 4),
+      lance: new InstancedBatch(scene, this.lanceGeo, core(), 420, 4),
+      rail: new InstancedBatch(scene, this.railGeo, core(), 120, 4),
+      reversal: new InstancedBatch(scene, this.reversalGeo, core(), 120, 4)
+    };
+    const streak = new THREE.PlaneGeometry(1, 1);
+    streak.rotateX(-Math.PI / 2);
+    this.glowBatch = new InstancedBatch(scene, streak, glowMaterial({ map: softGlowTexture }), 900, 3);
+  }
+
+  /** Writes this frame's bolts to the GPU. Call once, right before rendering. */
+  syncVisuals() {
+    const batches = Object.values(this.boltBatches);
+    for (const batch of batches) batch.begin();
+    this.glowBatch.begin();
+    for (const b of this.bullets) {
+      if (!b.style) {
+        this.glowBatch.add(b.mesh.position, b.mesh.rotation, 2.6, 1, 3.4, 0xff8a2b, 0.7);
+        continue;
+      }
+      const { position, rotation } = b.mesh;
+      const look = BOLT_LOOK[b.style];
+      this.boltBatches[b.style].add(position, rotation, b.size, b.size, b.size * look.stretch, b.coreColor);
+      this.glowBatch.add(position, rotation, look.glowWidth * b.size, 1, look.glowLength * b.size, b.color, 0.95);
+    }
+    for (const batch of batches) batch.end();
+    this.glowBatch.end();
   }
 
   reset(shipDef, startingXp = 0) {
@@ -93,7 +149,7 @@ export class WeaponSystem {
 
   addXp(amount) {
     const prevLevel = this.currentTier.level;
-    this.weaponXp += amount;
+    this.weaponXp += amount * BALANCE.weaponXp;
     this.currentTier = getWeaponTierForXp(this.weaponXp);
     return this.currentTier.level > prevLevel ? this.currentTier : null;
   }
@@ -174,28 +230,20 @@ export class WeaponSystem {
     if (!this.shipDef) return;
 
     const grp = new THREE.Group();
-    const hull = new THREE.Mesh(this.rocketBodyGeo, new THREE.MeshBasicMaterial({ color: 0x3b485e }));
-    const nose = new THREE.Mesh(this.rocketConeGeo, new THREE.MeshBasicMaterial({ color: 0xff3b1f }));
+    const hull = new THREE.Mesh(this.rocketBodyGeo, this.ordnanceMats.rocketHull);
+    const nose = new THREE.Mesh(this.rocketConeGeo, this.ordnanceMats.rocketNose);
     nose.position.z = -1.05;
-    const band = new THREE.Mesh(this.rocketCoreGeo, new THREE.MeshBasicMaterial({ color: 0xffcc33 }));
+    const band = new THREE.Mesh(this.rocketCoreGeo, this.ordnanceMats.rocketBand);
     band.position.z = -0.32;
 
-    const finMat = new THREE.MeshBasicMaterial({ color: 0xff7b24 });
+    const finMat = this.ordnanceMats.rocketFin;
     const finH = new THREE.Mesh(this.rocketFinGeo, finMat);
     finH.position.z = 0.45;
     const finV = new THREE.Mesh(this.rocketFinGeo, finMat);
     finV.rotation.z = Math.PI / 2;
     finV.position.z = 0.45;
 
-    const plume = new THREE.Mesh(
-      this.rocketPlumeGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xff922b,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending
-      })
-    );
+    const plume = new THREE.Mesh(this.rocketPlumeGeo, this.ordnanceMats.rocketPlume);
     plume.position.z = 1.3;
 
     grp.add(hull, nose, band, finH, finV, plume);
@@ -389,13 +437,11 @@ export class WeaponSystem {
   }
 
   _spawnBullet(pos, vx, vz, damage, color, style = 'bolt', piercing = false) {
-    const geo = style === 'reversal' ? this.reversalGeo : style === 'rail' ? this.railGeo
-      : style === 'lance' ? this.lanceGeo : this.boltGeo;
-    const mat = new THREE.MeshBasicMaterial({ color });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.rotation.y = Math.atan2(-vx, -vz);
-    this.scene.add(mesh);
+    // Drawn by syncVisuals(); `mesh` only carries the transform the rest of the game steers by.
+    const mesh = {
+      position: new THREE.Vector3().copy(pos),
+      rotation: { x: 0, y: Math.atan2(-vx, -vz), z: 0 }
+    };
 
     const bullet = {
       mesh,
@@ -407,7 +453,11 @@ export class WeaponSystem {
       hitIds: new Set(),
       kind: style === 'rail' || style === 'reversal' ? style : 'bolt',
       splashRadius: 0,
-      life: 2.2
+      life: 2.2,
+      style: style in BOLT_LOOK ? style : 'bolt',
+      size: 1 + (this.currentTier.level - 1) * 0.07,
+      color,
+      coreColor: new THREE.Color(color).lerp(WHITE, 0.55)
     };
     this.bullets.push(bullet);
     return bullet;
@@ -415,19 +465,8 @@ export class WeaponSystem {
 
   _spawnMissile(pos, vx, damage, enemies) {
     const grp = new THREE.Group();
-    const body = new THREE.Mesh(
-      this.missileGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffaa2b })
-    );
-    const tail = new THREE.Mesh(
-      new THREE.ConeGeometry(0.14, 0.75, 6),
-      new THREE.MeshBasicMaterial({
-        color: 0xff4518,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending
-      })
-    );
+    const body = new THREE.Mesh(this.missileGeo, this.ordnanceMats.missile);
+    const tail = new THREE.Mesh(this.missileTailGeo, this.ordnanceMats.missileTail);
     tail.rotation.x = Math.PI / 2;
     tail.position.z = 0.72;
     grp.add(body);
@@ -458,14 +497,8 @@ export class WeaponSystem {
 
   _spawnClusterBomb(pos, vx, vz, damage) {
     const grp = new THREE.Group();
-    const core = new THREE.Mesh(
-      this.bombGeo,
-      new THREE.MeshBasicMaterial({ color: 0xff3b6e })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.62, 0.07, 6, 14),
-      new THREE.MeshBasicMaterial({ color: 0xffd24c })
-    );
+    const core = new THREE.Mesh(this.bombGeo, this.ordnanceMats.bomb);
+    const ring = new THREE.Mesh(this.bombRingGeo, this.ordnanceMats.bombRing);
     ring.rotation.x = Math.PI / 2;
     grp.add(core);
     grp.add(ring);
@@ -621,6 +654,9 @@ export class WeaponSystem {
           );
         }
 
+        for (const side of [-1, 1]) {
+          this.vfx.spawnFlash({ x: playerPos.x + side * 0.8, y: 0.1, z: playerPos.z - 2 }, mainColor, 1.7 + tier.level * 0.16, 0.05);
+        }
         this.sound.playLaser(this.shipDef.id === 'valkyrie', (tier.level - 1) * 32);
       }
 
@@ -870,7 +906,7 @@ export class WeaponSystem {
       const b = this.bullets[i];
       b.life -= dt;
       if (b.life <= 0 || b.mesh.position.z < -68 || b.mesh.position.z > 28 || Math.abs(b.mesh.position.x) > 42) {
-        this._disposeProjectileMesh(b.mesh);
+        this._retireBullet(b);
         this.bullets.splice(i, 1);
         continue;
       }
@@ -927,25 +963,21 @@ export class WeaponSystem {
     return instantDamageEvents;
   }
 
-  _disposeProjectileMesh(mesh) {
-    this.scene.remove(mesh);
-    mesh.traverse((c) => {
-      if (c.isMesh && c.material) {
-        c.material.dispose();
-      }
-    });
+  _retireBullet(bullet) {
+    // Bolts are instanced and ordnance shares its geometry and materials, so there is nothing to dispose.
+    if (!bullet.style) this.scene.remove(bullet.mesh);
   }
 
   removeBulletAt(index) {
     const b = this.bullets[index];
     if (!b) return;
-    this._disposeProjectileMesh(b.mesh);
+    this._retireBullet(b);
     this.bullets.splice(index, 1);
   }
 
   clearProjectiles() {
     for (const b of this.bullets) {
-      this._disposeProjectileMesh(b.mesh);
+      this._retireBullet(b);
     }
     this.bullets = [];
   }
@@ -953,6 +985,10 @@ export class WeaponSystem {
   clearDrones() {
     for (const d of this.drones) {
       this.scene.remove(d);
+      d.traverse((part) => {
+        part.geometry?.dispose();
+        part.material?.dispose();
+      });
     }
     this.drones = [];
   }

@@ -7,10 +7,12 @@ import { seededRandom, wrap } from '../src/game/environment/EnvironmentMotion.js
 import { SectorEnvironmentManager } from '../src/game/environment/SectorEnvironmentManager.js';
 import { VFXManager } from '../src/game/VFXManager.js';
 
-test('the visual stages follow the five existing waves and switch on boss warning', () => {
-  const waves = getSectorById(1).waves;
-  assert.equal(waves.length, 5);
-  assert.deepEqual(Array.from({ length: waves.length + 1 }, (_, wave) => orbitalPhase(wave, false)), [0, 0, 1, 1, 2, 2]);
+test('the visual stages spread over every wave of the sector and switch on boss warning', () => {
+  const { length } = getSectorById(1).waves;
+  const stages = Array.from({ length: length + 1 }, (_, wave) => orbitalPhase(wave * 5 / length, false));
+  assert.deepEqual([...new Set(stages)], [0, 1, 2]);
+  assert.deepEqual(stages, stages.toSorted());
+  assert.equal(stages[length - 1], 2);
   assert.equal(orbitalPhase(5, true), 3);
 });
 

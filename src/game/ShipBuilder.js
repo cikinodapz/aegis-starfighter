@@ -963,15 +963,10 @@ export function buildBossMesh(bossDef) {
     });
   }
 
-  const bossLight = new THREE.PointLight(gCol, 5.2, 26);
-  bossLight.position.set(0, 2.2, 2.2);
-  group.add(bossLight);
-
   group.userData.reactor = reactor;
   group.userData.reactorRing = reactorRing;
   group.userData.rotatingParts = rotatingParts;
   group.userData.turretMounts = turretMounts;
-  group.userData.bossLight = bossLight;
   group.scale.setScalar((bossDef.scale || 2.6) * 0.56);
   return group;
 }

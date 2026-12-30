@@ -119,8 +119,12 @@ test('the cinematic returns to the current gameplay pose and FOV without changin
 test('effects pool by preset, release borrowed hull safely, and Phantom does not force autofire', () => {
   const scene = new Scene(), ship = buildLuminaMesh();
   const weapons = new WeaponSystem(scene, {}, { addShake: noop });
-  const def = getShipById('lumina');
-  assert.equal(def.ultimate.cooldown, PHANTOM_COOLDOWN);
+  const lumina = getShipById('lumina');
+  // No ship flies with Phantom Overdrive any more, so the test equips it explicitly.
+  const def = {
+    ...lumina,
+    ultimate: { ...lumina.ultimate, type: 'phantom_overdrive', duration: PHANTOM_DURATION, cooldown: PHANTOM_COOLDOWN }
+  };
   weapons.reset(def);
   const origin = new Vector3();
   weapons.activateUltimate(origin, [], ship, 'high');

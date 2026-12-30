@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { buildEnemyMesh, buildBossMesh } from './ShipBuilder.js';
+import { buildBossMesh } from './ShipBuilder.js';
+import { BALANCE, BOSS_PHASES } from '../data/balance.js';
+import { InstancedBatch, glowMaterial, softGlowTexture } from './InstancedBatch.js';
+import { enemyMeshes } from './MeshPool.js';
 
 const ENEMY_STATS = {
   scout:    { hp: 32,  speed: 11.5, fireRate: 2.1, score: 100, xp: 15, radius: 1.2, color: 0xff5a5a },
@@ -13,7 +16,44 @@ const ENEMY_STATS = {
   elite:    { hp: 185, speed: 9.5,  fireRate: 1.2, score: 420, xp: 48, radius: 1.7, color: 0xff2975 }
 };
 
+// How hard a boss pushes in each of its three phases.
+const PHASE_PACE = [
+  { cadence: 1.0, strafe: 0.85, spin: 1.0 },
+  { cadence: 1.18, strafe: 1.05, spin: 1.7 },
+  { cadence: 1.4, strafe: 1.28, spin: 2.4 }
+];
+const PHASE_IMMUNITY = 0.9;
+
+export const ENEMY_TYPES = Object.keys(ENEMY_STATS);
+
 let nextEnemyId = 1;
+
+const _hsl = {};
+const _threat = new THREE.Color();
+const _white = new THREE.Color(0xffffff);
+
+/** Hostile fire is always red-orange-amber, whatever the shooter's accent, so it never reads as the player's own. */
+export function threatColor(hex) {
+  const { h, s } = _threat.setHex(hex).getHSL(_hsl);
+  return s > 0.3 && (h <= 0.125 || h >= 0.92) ? hex : 0xff5a3c;
+}
+
+function restoreEmissive(materials) {
+  for (const m of materials) {
+    m.emissive.setHex(m.userData._origEmissiveHex);
+    m.emissiveIntensity = m.userData._origEmissiveIntensity;
+  }
+}
+
+/** Boss hulls are one-offs: free their geometry and materials, but not the armor textures they share. */
+function disposeBossMesh(mesh) {
+  const resources = new Set();
+  mesh.traverse((part) => {
+    if (part.geometry) resources.add(part.geometry);
+    if (part.material) resources.add(part.material);
+  });
+  for (const resource of resources) resource.dispose();
+}
 
 /**
  * Collect unique materials on an enemy/boss mesh ONCE and cache each material's true original
@@ -60,19 +100,45 @@ export class EnemyManager {
     this.sniperGeo.rotateX(Math.PI / 2);
     this.telegraphGeo = new THREE.PlaneGeometry(1, 1);
     this.telegraphGeo.rotateX(-Math.PI / 2);
+
+    const core = () => new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
+    this.orbBatch = new InstancedBatch(scene, this.bulletGeo, core(), 500, 6);
+    this.lanceBatch = new InstancedBatch(scene, this.sniperGeo, core(), 200, 6);
+    const halo = new THREE.PlaneGeometry(1, 1);
+    halo.rotateX(-Math.PI / 2);
+    this.haloBatch = new InstancedBatch(scene, halo, glowMaterial({ map: softGlowTexture }), 700, 5);
+  }
+
+  /** Writes this frame's hostile fire to the GPU. Call once, right before rendering. */
+  syncVisuals() {
+    this.orbBatch.begin();
+    this.lanceBatch.begin();
+    this.haloBatch.begin();
+    for (const b of this.enemyBullets) {
+      const { position, rotation } = b.mesh;
+      (b.isLance ? this.lanceBatch : this.orbBatch).add(position, rotation, 1.3, 1.3, 1.3, b.coreColor);
+      this.haloBatch.add(position, rotation, b.isLance ? 1.9 : 2.9, 1, b.isLance ? 5.2 : 2.9, b.color, 1);
+    }
+    this.orbBatch.end();
+    this.lanceBatch.end();
+    this.haloBatch.end();
+  }
+
+  _retireMesh(enemy) {
+    this.scene.remove(enemy.mesh);
+    if (enemy.isBoss) {
+      disposeBossMesh(enemy.mesh);
+    } else {
+      restoreEmissive(enemy.materials);
+      enemyMeshes.release(enemy.mesh);
+    }
   }
 
   clearAll() {
-    for (const e of this.enemies) {
-      this.scene.remove(e.mesh);
-    }
+    for (const e of this.enemies) this._retireMesh(e);
     this.enemies = [];
     this.boss = null;
 
-    for (const b of this.enemyBullets) {
-      this.scene.remove(b.mesh);
-      b.mesh.material.dispose();
-    }
     this.enemyBullets = [];
     this.clearTelegraphs();
   }
@@ -89,14 +155,12 @@ export class EnemyManager {
   clearEnemyBullets() {
     for (const b of this.enemyBullets) {
       this.vfx.spawnHitSparks(b.mesh.position, 0x45f8ff);
-      this.scene.remove(b.mesh);
-      b.mesh.material.dispose();
     }
     this.enemyBullets = [];
   }
 
   spawnWave(wave, sectorDifficulty) {
-    const hpScale = 1 + (sectorDifficulty - 1) * 0.2;
+    const hpScale = 1 + (sectorDifficulty - 1) * BALANCE.enemyHpPerLevel;
     const count = wave.count;
     const formation = wave.formation;
 
@@ -144,11 +208,11 @@ export class EnemyManager {
 
   _createEnemy(type, x, z, hpScale, difficulty, index = 0) {
     const base = ENEMY_STATS[type] || ENEMY_STATS.scout;
-    const mesh = buildEnemyMesh(type);
+    const mesh = enemyMeshes.acquire(type);
     mesh.position.set(x, 0, z);
     this.scene.add(mesh);
 
-    const maxHp = Math.round(base.hp * hpScale);
+    const maxHp = Math.round(base.hp * hpScale * BALANCE.enemyHp);
     const enemy = {
       id: nextEnemyId++,
       type,
@@ -174,14 +238,15 @@ export class EnemyManager {
     return enemy;
   }
 
-  spawnBoss(bossDef, sectorDifficulty) {
+  spawnBoss(bossDef, sectorDifficulty, hpMultiplier = 1) {
     const mesh = buildBossMesh(bossDef);
     mesh.position.set(0, 0, -52);
     this.scene.add(mesh);
 
+    const maxHp = Math.round(bossDef.hp * hpMultiplier);
     const mounts = mesh.userData.turretMounts || [];
     const mountMeshes = mounts.map((m) => m.mesh);
-    const turretMaxHp = Math.max(180, Math.round(bossDef.hp * 0.14));
+    const turretMaxHp = Math.max(180, Math.round(maxHp * BALANCE.turretHpShare));
 
     const boss = {
       id: nextEnemyId++,
@@ -190,8 +255,8 @@ export class EnemyManager {
       bossDef,
       mesh,
       materials: collectUniqueMaterials(mesh, mountMeshes),
-      hp: bossDef.hp,
-      maxHp: bossDef.hp,
+      hp: maxHp,
+      maxHp,
       hpLayers: bossDef.hpLayers || 1,
       hasWingTurrets: !!bossDef.hasWingTurrets && mounts.length > 0,
       turrets: [],
@@ -206,7 +271,10 @@ export class EnemyManager {
       age: 0,
       targetZ: -21,
       hitFlash: 0,
-      enragedTriggered: false,
+      // Untouchable while flying in, so nobody deletes it before the fight starts.
+      arriving: true,
+      immuneTimer: 0,
+      phase: 0,
       damageSparkTimer: 0,
       dead: false
     };
@@ -234,8 +302,12 @@ export class EnemyManager {
     return boss;
   }
 
+  isImmune(enemy) {
+    return !!enemy && (enemy.arriving === true || enemy.immuneTimer > 0);
+  }
+
   damageTurret(turret, amount) {
-    if (!turret || turret.dead) return false;
+    if (!turret || turret.dead || this.isImmune(turret.boss)) return false;
     turret.hp -= amount;
     turret.hitFlash = 0.075;
 
@@ -329,16 +401,16 @@ export class EnemyManager {
   }
 
   _spawnEnemyBullet(pos, vx, vz, color = 0xff4b5c, damage = 14, isSniper = false) {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    const mesh = new THREE.Mesh(isSniper ? this.sniperGeo : this.bulletGeo, mat);
-    mesh.position.copy(pos);
-    if (isSniper) {
-      mesh.rotation.y = Math.atan2(vx, vz);
-    }
-    this.scene.add(mesh);
-
+    const hostile = threatColor(color);
     this.enemyBullets.push({
-      mesh,
+      // Drawn by syncVisuals(); `mesh` only carries the transform the rest of the game steers by.
+      mesh: {
+        position: new THREE.Vector3().copy(pos),
+        rotation: { x: 0, y: isSniper ? Math.atan2(vx, vz) : 0, z: 0 }
+      },
+      isLance: isSniper,
+      color: hostile,
+      coreColor: new THREE.Color(hostile).lerp(_white, 0.4),
       vx,
       vz,
       damage,
@@ -347,8 +419,8 @@ export class EnemyManager {
     });
   }
 
-  damageEnemy(enemy, amount, onBossPhase2 = null) {
-    if (enemy.dead) return false;
+  damageEnemy(enemy, amount, onBossPhase = null) {
+    if (enemy.dead || this.isImmune(enemy)) return false;
     enemy.hp -= amount;
     enemy.hitFlash = enemy.isBoss ? 0.055 : 0.075;
 
@@ -362,24 +434,38 @@ export class EnemyManager {
       }
     }
 
-    // Trigger Boss Phase 2 dramatic enrage once below 50% HP!
-    if (enemy.isBoss && !enemy.enragedTriggered && enemy.hp > 0 && enemy.hp < enemy.maxHp * 0.5) {
-      enemy.enragedTriggered = true;
-      this.vfx.spawnShockwave(enemy.mesh.position, enemy.color, 11);
-      this.vfx.addShake(0.8);
-      this.sound.playBossWarning();
-      onBossPhase2?.(enemy);
+    // Each phase line holds: the boss stops there for a beat, so no single hit can skip a phase.
+    if (enemy.isBoss && enemy.phase < BOSS_PHASES.length) {
+      const line = enemy.maxHp * BOSS_PHASES[enemy.phase];
+      if (enemy.hp <= line) {
+        enemy.hp = line;
+        enemy.phase++;
+        enemy.immuneTimer = PHASE_IMMUNITY;
+        enemy.fireTimer = Math.max(enemy.fireTimer, PHASE_IMMUNITY + 0.35);
+        this.clearTelegraphs();
+        this.clearEnemyBullets();
+        this.vfx.spawnShockwave(enemy.mesh.position, enemy.color, 11);
+        this.vfx.addShake(0.8);
+        this.sound.playBossWarning();
+        onBossPhase?.(enemy);
+        return false;
+      }
     }
 
     if (enemy.hp <= 0) {
       enemy.dead = true;
       if (enemy.isBoss) {
         this.clearTelegraphs();
-        // Multi-burst epic boss detonation!
+        // The hull breaks up over half a second of game time, which the kill slow-mo stretches further.
         const bp = enemy.mesh.position.clone();
-        this.vfx.spawnExplosion(bp, enemy.color, 3.6);
-        this.vfx.spawnExplosion(bp.clone().add(new THREE.Vector3(-3, 0.5, 1)), 0xffaa2b, 2.2);
-        this.vfx.spawnExplosion(bp.clone().add(new THREE.Vector3(3, 0.5, -1)), 0xffffff, 2.2);
+        const burst = (x, z, color, size) => this.vfx.spawnExplosion(new THREE.Vector3(bp.x + x, 0.5, bp.z + z), color, size);
+        burst(0, 0, enemy.color, 2.4);
+        this.vfx.queue(0.07, () => burst(-3, 1, 0xffaa2b, 2.0));
+        this.vfx.queue(0.15, () => burst(3.2, -1, 0xffffff, 2.0));
+        this.vfx.queue(0.28, () => {
+          burst(0, 0, enemy.color, 3.8);
+          this.vfx.spawnShockwave(bp, 0xffffff, 16);
+        });
         this.sound.playBossExplosion();
       } else {
         this.vfx.spawnExplosion(enemy.mesh.position, enemy.color, 1.1);
@@ -387,7 +473,7 @@ export class EnemyManager {
       }
       this.vfx.addShake(enemy.isBoss ? 1.8 : 0.24);
 
-      this.scene.remove(enemy.mesh);
+      this._retireMesh(enemy);
       if (enemy.isBoss && this.boss === enemy) {
         this.boss = null;
       }
@@ -400,7 +486,7 @@ export class EnemyManager {
 
   update(dt, playerPos, sectorDifficulty) {
     const bulletSpeedScale = Math.min(2.15, 1 + (sectorDifficulty - 1) * 0.065);
-    const damageScale = Math.min(2.4, 1 + (sectorDifficulty - 1) * 0.085);
+    const damageScale = BALANCE.enemyDamage * (1 + (sectorDifficulty - 1) * BALANCE.enemyDamagePerLevel);
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -412,12 +498,7 @@ export class EnemyManager {
       // Smoothly restore exact original emissive state after brief hit-flash
       if (e.hitFlash > 0) {
         e.hitFlash -= dt;
-        if (e.hitFlash <= 0) {
-          for (const m of e.materials) {
-            m.emissive.setHex(m.userData._origEmissiveHex);
-            m.emissiveIntensity = m.userData._origEmissiveIntensity;
-          }
-        }
+        if (e.hitFlash <= 0) restoreEmissive(e.materials);
       }
 
       if (e.isBoss) {
@@ -520,7 +601,7 @@ export class EnemyManager {
       }
 
       if (e.mesh.position.z > 25) {
-        this.scene.remove(e.mesh);
+        this._retireMesh(e);
         this.enemies.splice(i, 1);
       }
     }
@@ -531,8 +612,6 @@ export class EnemyManager {
       b.mesh.position.x += b.vx * dt;
       b.mesh.position.z += b.vz * dt;
       if (b.life <= 0 || b.mesh.position.z > 26 || b.mesh.position.z < -60 || Math.abs(b.mesh.position.x) > 36) {
-        this.scene.remove(b.mesh);
-        b.mesh.material.dispose();
         this.enemyBullets.splice(i, 1);
       }
     }
@@ -561,8 +640,11 @@ export class EnemyManager {
   }
 
   _updateBoss(boss, dt, playerPos, bulletSpeedScale, damageScale, difficulty, moveDt) {
-    const enraged = boss.hp < boss.maxHp * 0.5;
-    const rotMult = enraged ? 2.2 : 1.0;
+    const phase = boss.phase || 0;
+    const pace = PHASE_PACE[phase];
+    const enraged = phase > 0;
+    const rotMult = pace.spin;
+    if (boss.immuneTimer > 0) boss.immuneTimer -= dt;
 
     if (boss.mesh.userData.reactor) {
       boss.mesh.userData.reactor.rotation.y += dt * 2.5 * rotMult;
@@ -586,12 +668,7 @@ export class EnemyManager {
         aliveTurrets++;
         if (t.hitFlash > 0) {
           t.hitFlash -= dt;
-          if (t.hitFlash <= 0) {
-            for (const m of t.materials) {
-              m.emissive.setHex(m.userData._origEmissiveHex);
-              m.emissiveIntensity = m.userData._origEmissiveIntensity;
-            }
-          }
+          if (t.hitFlash <= 0) restoreEmissive(t.materials);
         }
         t.mesh.getWorldPosition(t.worldPos);
         t.worldPos.y = 0;
@@ -601,7 +678,7 @@ export class EnemyManager {
       }
     }
 
-    // Emit fiery damage sparks when Boss is below 50% HP!
+    // Emit fiery damage sparks once the first phase is broken
     if (enraged) {
       boss.damageSparkTimer -= dt;
       if (boss.damageSparkTimer <= 0) {
@@ -619,19 +696,22 @@ export class EnemyManager {
       boss.mesh.position.z += 12 * moveDt;
       return;
     }
+    boss.arriving = false;
 
-    const strafeSpeed = enraged ? 1.28 : 0.85;
-    boss.mesh.position.x = Math.sin(boss.age * strafeSpeed) * 11.5;
+    const strafeSpeed = pace.strafe;
+    // Integrated rather than derived from age, so a phase change alters speed without teleporting the hull.
+    boss.strafeAngle = (boss.strafeAngle || 0) + strafeSpeed * moveDt;
+    boss.mesh.position.x = Math.sin(boss.strafeAngle) * 11.5;
     boss.mesh.position.z = boss.targetZ + Math.cos(boss.age * 0.9) * 2.2;
-    boss.mesh.rotation.z = -Math.cos(boss.age * strafeSpeed) * 0.16;
+    boss.mesh.rotation.z = -Math.cos(boss.strafeAngle) * 0.16;
 
     // Surviving wing turrets fire independent flanking plasma bolts
     if (boss.turrets && boss.turrets.length > 0) {
       const spd = 19 * bulletSpeedScale;
-      const dmg = 12 * damageScale;
+      const dmg = 12 * damageScale * BALANCE.bossDamage;
       for (const t of boss.turrets) {
         if (t.dead) continue;
-        t.fireTimer -= dt * (enraged ? 1.25 : 1.0);
+        t.fireTimer -= dt * pace.cadence;
         if (t.fireTimer <= 0) {
           t.fireTimer = 2.35;
           const adx = playerPos.x - t.worldPos.x;
@@ -646,7 +726,7 @@ export class EnemyManager {
       ? (aliveTurrets >= 2 ? 1.0 : aliveTurrets === 1 ? 0.84 : 0.68)
       : 1.0;
 
-    boss.fireTimer -= dt * (boss.bossDef.attackSpeed || 1.0) * (enraged ? 1.32 : 1.0) * turretCadence;
+    boss.fireTimer -= dt * (boss.bossDef.attackSpeed || 1.0) * pace.cadence * turretCadence;
     if (boss.fireTimer > 0) return;
 
     const patterns = boss.bossDef.patterns || ['spread5', 'aimed_burst'];
@@ -660,7 +740,15 @@ export class EnemyManager {
     const baseAng = Math.atan2(dx, dz);
     const col = boss.color;
     const spd = 21 * bulletSpeedScale;
-    const dmg = 16 * damageScale;
+    const dmg = 16 * damageScale * BALANCE.bossDamage;
+
+    // Final phase: every third attack is wrapped in an extra ring.
+    if (phase === 2 && boss.patternIndex % 3 === 0 && pat !== 'radial_ring') {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + boss.age;
+        this._spawnEnemyBullet(origin, Math.sin(ang) * spd * 0.7, Math.cos(ang) * spd * 0.7, col, dmg);
+      }
+    }
 
     if (pat === 'spread3' || pat === 'spread5' || pat === 'spread7') {
       const count = pat === 'spread7' ? 7 : pat === 'spread5' ? 5 : 3;
@@ -819,10 +907,6 @@ export class EnemyManager {
   }
 
   removeBulletAt(index) {
-    const b = this.enemyBullets[index];
-    if (!b) return;
-    this.scene.remove(b.mesh);
-    b.mesh.material.dispose();
     this.enemyBullets.splice(index, 1);
   }
 }

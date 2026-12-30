@@ -10,7 +10,7 @@ test('noctis uses the cryo_scissor quad-beam ultimate with counter-sweeping scis
 
   const scene = new Scene();
   const sound = { playCryoScissor() {}, playLaser() {}, playMissile() {}, playRailgun() {} };
-  const vfx = { addShake() {}, spawnShockwave() {}, spawnHitSparks() {}, spawnLightningArc() {} };
+  const vfx = { addShake() {}, spawnShockwave() {}, spawnHitSparks() {}, spawnFlash() {}, spawnLightningArc() {} };
   const weapons = new WeaponSystem(scene, sound, vfx);
   const player = new Vector3(0, 0, 8);
 

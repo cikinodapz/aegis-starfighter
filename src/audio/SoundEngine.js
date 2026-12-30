@@ -59,6 +59,8 @@ export class SoundEngine {
     this.bgmStep = 0;
     this.bgmMode = 'menu';
     this.lastHitTime = 0;
+    this.lastPlayed = new Map();
+    this.critical = false;
     this.phantomCue = null;
     this.settings = {
       masterVolume: 0.75,
@@ -113,8 +115,46 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     this.masterGain.gain.setTargetAtTime(this.settings.masterVolume, now, 0.04);
     this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, now, 0.04);
-    this.bgmGain.gain.setTargetAtTime(this.settings.bgmVolume * 0.34, now, 0.08);
+    this.bgmGain.gain.setTargetAtTime(this._bgmLevel(), now, 0.08);
     if (this.settings.masterVolume <= 0 || this.settings.sfxVolume <= 0) this.stopPhantomCue();
+  }
+
+  _bgmLevel() {
+    return this.settings.bgmVolume * 0.34 * (this.critical ? 0.3 : 1);
+  }
+
+  /** Ducks the music while the hull is failing, so the heartbeat is what you hear. */
+  setCritical(critical) {
+    if (this.critical === critical) return;
+    this.critical = critical;
+    if (this.ctx) this.bgmGain.gain.setTargetAtTime(this._bgmLevel(), this.ctx.currentTime, critical ? 0.12 : 0.5);
+  }
+
+  playHeartbeat() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    [[0, 0.5], [0.16, 0.34]].forEach(([delay, peak]) => {
+      const at = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(74, at);
+      osc.frequency.exponentialRampToValueAtTime(40, at + 0.13);
+      g.gain.setValueAtTime(0.001, at);
+      g.gain.linearRampToValueAtTime(peak, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, at + 0.17);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(at);
+      osc.stop(at + 0.18);
+    });
+  }
+
+  /** False when the same cue fired within `gap` seconds; stacked copies only add mud and voices. */
+  _ready(cue, gap) {
+    const now = this.ctx.currentTime;
+    if (now - (this.lastPlayed.get(cue) ?? -1) < gap) return false;
+    this.lastPlayed.set(cue, now);
+    return true;
   }
 
   setBGMMode(mode) {
@@ -482,7 +522,7 @@ export class SoundEngine {
    * Crisp metallic snap for Critical Hits!
    */
   playCrit() {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this._ready('crit', 0.06)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -501,7 +541,7 @@ export class SoundEngine {
    * High-speed electric ZIP! when grazing past an enemy bullet!
    */
   playGraze() {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this._ready('graze', 0.04)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -520,7 +560,7 @@ export class SoundEngine {
    * Juicy dopamine combo-climbing kill confirm chime!
    */
   playKillConfirm(combo = 1) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this._ready('kill', 0.045)) return;
     const now = this.ctx.currentTime;
     const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5];
     const freq = scale[Math.min(scale.length - 1, Math.max(0, combo - 1))];
@@ -539,7 +579,7 @@ export class SoundEngine {
   }
 
   playExplosion(big = false) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this._ready(big ? 'blast' : 'pop', big ? 0.09 : 0.055)) return;
     const now = this.ctx.currentTime;
     const dur = big ? 0.68 : 0.3;
 

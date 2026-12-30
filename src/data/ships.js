@@ -86,7 +86,7 @@ export const SHIPS = [
     ultimate: {
       name: 'ION TEMPEST OVERDRIVE',
       shortName: 'ION TEMPEST',
-      description: 'Activates Phase Invulnerability, unleashes a sweeping twin ion-lightning storm & rapid piercing beam volley across the arena.',
+      description: 'Opens with a burst of Phase Invulnerability, unleashes a sweeping twin ion-lightning storm & rapid piercing beam volley across the arena.',
       duration: 5.0,
       type: 'ion_tempest'
     }
@@ -144,7 +144,7 @@ export const SHIPS = [
     class: 'Prism Drive Roadster',
     pilot: 'Lyra Vale',
     unlocked: true,
-    image: './assets/ship_lumina.png',
+    image: './assets/ship_lumina.jpg',
     tagline: 'A single-seat gravity racer with twin prism nitro exhausts, piloted by Lyra Vale.',
     stats: {
       hp: 100,
@@ -257,7 +257,7 @@ export const SHIPS = [
     ultimate: {
       name: 'CRYO SCISSOR CONVERGENCE',
       shortName: 'CRYO SCISSOR',
-      description: 'Activates Phase Invulnerability and unleashes counter-sweeping Quad Cryo-Crimson Scissor Beams with traveling shock rings, piercing cryo lances, and homing warheads.',
+      description: 'Opens with a burst of Phase Invulnerability and unleashes counter-sweeping Quad Cryo-Crimson Scissor Beams with traveling shock rings, piercing cryo lances, and homing warheads.',
       duration: 5.0,
       type: 'cryo_scissor'
     }

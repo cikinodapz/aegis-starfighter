@@ -8,6 +8,8 @@ const publicAssetsDir = path.join(rootDir, 'public', 'assets');
 const distAssetsDir = path.join(distDir, 'assets');
 
 function copyAssets() {
+  // Start clean, so assets removed from public/ stop shipping.
+  fs.rmSync(distAssetsDir, { recursive: true, force: true });
   fs.mkdirSync(distAssetsDir, { recursive: true });
   if (fs.existsSync(publicAssetsDir)) {
     for (const file of fs.readdirSync(publicAssetsDir)) {

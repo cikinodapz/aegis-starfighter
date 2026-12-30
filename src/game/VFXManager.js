@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ORBITAL_SPEED } from './environment/EnvironmentConfig.js';
 import { buildAsteroidMesh } from './ShipBuilder.js';
+import { InstancedBatch, discTexture, glowMaterial, softGlowTexture } from './InstancedBatch.js';
 
 function makeGlowTexture(colorHex) {
   const size = 256;
@@ -26,11 +27,15 @@ function makeGlowTexture(colorHex) {
   return tex;
 }
 
+const NO_ROTATION = { x: 0, y: 0, z: 0 };
+
 export class VFXManager {
   constructor(scene) {
     this.scene = scene;
     this.particles = [];
     this.shockwaves = [];
+    this.flashes = [];
+    this.queued = [];
     this.lightningArcs = [];
     this.nebulaSprites = [];
     this.nebulaTextures = [];
@@ -42,8 +47,15 @@ export class VFXManager {
     this.graphicsQuality = 'high';
 
     this.sharedSparkGeo = new THREE.OctahedronGeometry(0.18, 0);
-    this.sharedRingGeo = new THREE.RingGeometry(0.4, 0.72, 24);
+    this.sharedRingGeo = new THREE.RingGeometry(0.4, 0.72, 64);
     this.sharedRingGeo.rotateX(-Math.PI / 2);
+
+    // Everything short-lived renders through three instanced draws instead of one mesh + material each.
+    const flash = new THREE.PlaneGeometry(1, 1);
+    flash.rotateX(-Math.PI / 2);
+    this.sparkBatch = new InstancedBatch(scene, this.sharedSparkGeo, glowMaterial(), 1200, 3);
+    this.ringBatch = new InstancedBatch(scene, this.sharedRingGeo, glowMaterial({ side: THREE.DoubleSide }), 64, 2);
+    this.flashBatch = new InstancedBatch(scene, flash, glowMaterial({ map: softGlowTexture }), 128, 2);
 
     this._initStarfield();
   }
@@ -87,6 +99,7 @@ export class VFXManager {
 
     const mat = new THREE.PointsMaterial({
       size: 0.42,
+      map: discTexture,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
@@ -193,85 +206,83 @@ export class VFXManager {
     const count = Math.round(countBase * Math.min(2.4, scale));
 
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? 0xffffff : color,
-        transparent: true,
-        opacity: 1.0
-      });
-      const mesh = new THREE.Mesh(this.sharedSparkGeo, mat);
-      mesh.position.copy(position);
-      const s = (0.55 + Math.random() * 1.15) * scale;
-      mesh.scale.setScalar(s);
-
       const theta = Math.random() * Math.PI * 2;
       const phi = (Math.random() - 0.5) * Math.PI;
       const spd = (6 + Math.random() * 16) * (0.7 + scale * 0.4);
-      const vel = new THREE.Vector3(
+      this._addParticle(
+        position,
+        i % 3 === 0 ? 0xffffff : color,
         Math.cos(theta) * Math.cos(phi) * spd,
         Math.sin(phi) * spd * 0.6,
-        Math.sin(theta) * Math.cos(phi) * spd
+        Math.sin(theta) * Math.cos(phi) * spd,
+        (0.55 + Math.random() * 1.15) * scale,
+        0.35 + Math.random() * 0.4,
+        0.75,
+        6 + Math.random() * 6
       );
-
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        vel,
-        life: 0.35 + Math.random() * 0.4,
-        maxLife: 0.75,
-        rotSpeed: 6 + Math.random() * 6
-      });
     }
 
+    this.spawnFlash(position, color, 4.2 * scale, 0.2);
     this.spawnShockwave(position, color, scale * 1.85);
   }
 
   spawnHitSparks(position, color = 0x55eeff) {
     const count = this.graphicsQuality === 'low' ? 3 : 6;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
+      this._addParticle(
+        position,
         color,
-        transparent: true,
-        opacity: 1
-      });
-      const mesh = new THREE.Mesh(this.sharedSparkGeo, mat);
-      mesh.position.copy(position);
-      mesh.scale.setScalar(0.45);
-      const vel = new THREE.Vector3(
         (Math.random() - 0.5) * 12,
         (Math.random() - 0.5) * 6,
-        (Math.random() - 0.5) * 12
+        (Math.random() - 0.5) * 12,
+        0.45,
+        0.16 + Math.random() * 0.12,
+        0.28,
+        10
       );
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        vel,
-        life: 0.16 + Math.random() * 0.12,
-        maxLife: 0.28,
-        rotSpeed: 10
-      });
     }
   }
 
-  spawnShockwave(position, color = 0x00e5ff, maxScale = 3.5) {
-    const mat = new THREE.MeshBasicMaterial({
+  _addParticle(position, color, vx, vy, vz, scale, life, maxLife, rotSpeed) {
+    if (this.particles.length >= this.sparkBatch.capacity) return;
+    this.particles.push({
+      pos: new THREE.Vector3().copy(position),
+      vel: new THREE.Vector3(vx, vy, vz),
+      rotation: { x: 0, y: 0, z: 0 },
       color,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
+      scale,
+      life,
+      maxLife,
+      rotSpeed
     });
-    const mesh = new THREE.Mesh(this.sharedRingGeo, mat);
-    mesh.position.copy(position);
-    mesh.position.y += 0.15;
-    mesh.scale.setScalar(0.3);
-    this.scene.add(mesh);
+  }
+
+  spawnShockwave(position, color = 0x00e5ff, maxScale = 3.5) {
+    if (this.shockwaves.length >= this.ringBatch.capacity) this.shockwaves.shift();
     this.shockwaves.push({
-      mesh,
+      pos: new THREE.Vector3(position.x, position.y + 0.15, position.z),
+      color,
       life: 0.38,
       maxLife: 0.38,
       maxScale
     });
+  }
+
+  /** Soft additive bloom: muzzle flashes, impacts, and the heart of every explosion. */
+  spawnFlash(position, color, size, life = 0.07) {
+    if (this.flashes.length >= this.flashBatch.capacity) this.flashes.shift();
+    this.flashes.push({
+      pos: new THREE.Vector3(position.x, position.y + 0.1, position.z),
+      color,
+      size,
+      life,
+      maxLife: life
+    });
+  }
+
+  /** Runs `effect` after `delay` seconds of game time, so big kills can build up instead of landing on one frame. */
+  queue(delay, effect) {
+    this.queued.push({ delay, effect });
   }
 
   /**
@@ -365,37 +376,37 @@ export class VFXManager {
       }
     }
 
+    for (let i = this.queued.length - 1; i >= 0; i--) {
+      const item = this.queued[i];
+      item.delay -= dt;
+      if (item.delay > 0) continue;
+      this.queued.splice(i, 1);
+      item.effect();
+    }
+
+    // Frame-rate independent equivalents of the old per-frame 0.95 / 0.96 damping at 60 fps.
+    const drag = Math.pow(0.95, dt * 60);
+    const shrink = Math.pow(0.96, dt * 60);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.scene.remove(p.mesh);
-        p.mesh.material.dispose();
-        this.particles.splice(i, 1);
+        this.particles[i] = this.particles[this.particles.length - 1];
+        this.particles.pop();
         continue;
       }
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(0.95);
-      p.mesh.rotation.x += p.rotSpeed * dt;
-      p.mesh.rotation.y += p.rotSpeed * dt;
-      const ratio = p.life / p.maxLife;
-      p.mesh.material.opacity = Math.min(1, ratio * 1.3);
-      p.mesh.scale.multiplyScalar(0.96);
+      p.pos.addScaledVector(p.vel, dt);
+      p.vel.multiplyScalar(drag);
+      p.rotation.x += p.rotSpeed * dt;
+      p.rotation.y += p.rotSpeed * dt;
+      p.scale *= shrink;
     }
 
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const s = this.shockwaves[i];
-      s.life -= dt;
-      if (s.life <= 0) {
-        this.scene.remove(s.mesh);
-        s.mesh.material.dispose();
-        this.shockwaves.splice(i, 1);
-        continue;
+    for (const list of [this.shockwaves, this.flashes]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        list[i].life -= dt;
+        if (list[i].life <= 0) list.splice(i, 1);
       }
-      const prog = 1 - s.life / s.maxLife;
-      const sc = 0.3 + prog * s.maxScale;
-      s.mesh.scale.set(sc, sc, sc);
-      s.mesh.material.opacity = (1 - prog) * 0.85;
     }
 
     for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
@@ -417,17 +428,36 @@ export class VFXManager {
     }
   }
 
-  clearEffects() {
+  /** Writes this frame's effects to the GPU. Call once, right before rendering. */
+  syncVisuals() {
+    this.sparkBatch.begin();
     for (const p of this.particles) {
-      this.scene.remove(p.mesh);
-      p.mesh.material.dispose();
+      this.sparkBatch.add(p.pos, p.rotation, p.scale, p.scale, p.scale, p.color, Math.min(1, (p.life / p.maxLife) * 1.3));
     }
-    this.particles = [];
+    this.sparkBatch.end();
+
+    this.ringBatch.begin();
     for (const s of this.shockwaves) {
-      this.scene.remove(s.mesh);
-      s.mesh.material.dispose();
+      const prog = 1 - s.life / s.maxLife;
+      const scale = 0.3 + prog * s.maxScale;
+      this.ringBatch.add(s.pos, NO_ROTATION, scale, scale, scale, s.color, (1 - prog) * 0.85);
     }
+    this.ringBatch.end();
+
+    this.flashBatch.begin();
+    for (const f of this.flashes) {
+      const left = f.life / f.maxLife;
+      const size = f.size * (1.25 - left * 0.25);
+      this.flashBatch.add(f.pos, NO_ROTATION, size, 1, size, f.color, left);
+    }
+    this.flashBatch.end();
+  }
+
+  clearEffects() {
+    this.particles = [];
     this.shockwaves = [];
+    this.flashes = [];
+    this.queued = [];
     for (const arc of this.lightningArcs) {
       for (const l of arc.lines) {
         this.scene.remove(l);

@@ -29,9 +29,11 @@ const ALLOWED_EVENTS = new Set([
   'boss_reached',
   'sector_clear',
   'game_over',
+  'run_abandon',
   'endless_start',
   'endless_boss',
-  'endless_over'
+  'endless_over',
+  'endless_abandon'
 ]);
 
 const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
@@ -182,6 +184,10 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
       <h2>SECTOR FUNNEL (1–10)</h2>
       <div id="sector-bars" class="empty">Loading...</div>
     </div>
+    <div class="card">
+      <h2>HOW RUNS END</h2>
+      <div id="outcome-bars" class="empty">Loading...</div>
+    </div>
   </div>
 
   <div class="main-grid">
@@ -264,6 +270,16 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
           value: sc.starts,
           display: \`\${sc.starts} plays / \${sc.clears} clears\`
         })));
+
+        const outcomeLabels = {
+          sector_clear: 'Sector cleared', game_over: 'Destroyed', run_abandon: 'Quit mid-sector',
+          endless_over: 'Endless: destroyed', endless_abandon: 'Endless: quit'
+        };
+        renderBars('outcome-bars', (d.outcomes || []).map(o => ({
+          label: outcomeLabels[o.event_type] || o.event_type,
+          value: o.count,
+          display: o.avgDuration ? \`\${o.count} runs / avg \${Math.round(o.avgDuration)}s\` : \`\${o.count} runs\`
+        })), 'gold');
 
         const lbEl = document.getElementById('lb-body');
         if (!d.topRuns || d.topRuns.length === 0) {
@@ -378,12 +394,13 @@ export default {
           const score = Math.max(0, Math.min(99999999, Math.floor(Number(body.score) || 0)));
           const kills = Math.max(0, Math.min(99999, Math.floor(Number(body.kills) || 0)));
           const rank = sanitizeText(body.rank || '', 4);
+          const duration = Math.max(0, Math.min(36000, Math.floor(Number(body.duration) || 0)));
 
           await env.DB.prepare(
-            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device, duration)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device)
+            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device, duration)
             .run();
         }
 
@@ -464,7 +481,8 @@ export default {
           sectorsRes,
           lbRes,
           endlessRes,
-          recentRes
+          recentRes,
+          outcomesRes
         ] = await Promise.all([
           env.DB.prepare(
             'SELECT COUNT(*) AS totalViews, COUNT(DISTINCT visitor_id) AS uniqueVisitors FROM visits'
@@ -528,6 +546,13 @@ export default {
              FROM events
              ORDER BY id DESC
              LIMIT 15`
+          ).all(),
+          env.DB.prepare(
+            `SELECT event_type, COUNT(*) AS count, AVG(NULLIF(duration, 0)) AS avgDuration
+             FROM events
+             WHERE event_type IN ('sector_clear', 'game_over', 'run_abandon', 'endless_over', 'endless_abandon')
+             GROUP BY event_type
+             ORDER BY count DESC`
           ).all()
         ]);
 
@@ -547,7 +572,8 @@ export default {
           sectors: sectorsRes.results || [],
           topRuns: lbRes.results || [],
           endlessTop: endlessRes.results || [],
-          recentEvents: recentRes.results || []
+          recentEvents: recentRes.results || [],
+          outcomes: outcomesRes.results || []
         });
       } catch (err) {
         return json({ ok: false, error: 'Failed to load analytics' }, 500);

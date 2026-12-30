@@ -1,6 +1,13 @@
 import { SHIPS, getShipById } from '../data/ships.js';
 import { SECTORS, getSectorById } from '../data/levels.js';
+import { RANK_FLOOR } from '../data/balance.js';
 import { HANGAR_UPGRADES, getUpgradeCost } from '../data/upgrades.js';
+
+const NEXT_RANK = { A: 'S', B: 'A', C: 'B' };
+
+function isTouchDevice() {
+  return window.matchMedia('(max-width: 820px)').matches || 'ontouchstart' in window;
+}
 
 export class UIManager {
   constructor(handlers) {
@@ -383,6 +390,9 @@ export class UIManager {
     document.getElementById('hud-hp-text').textContent = `${data.hp} / ${data.maxHp}`;
     document.getElementById('hud-hp-fill').style.width = `${Math.max(0, (data.hp / data.maxHp) * 100)}%`;
 
+    this.screens.hud.classList.toggle('is-critical', data.critical);
+    this.screens.hud.classList.toggle('has-boss', !!data.boss);
+
     document.getElementById('hud-shield-text').textContent = `${data.shield} / ${data.maxShield}`;
     document.getElementById('hud-shield-fill').style.width = `${Math.max(0, (data.shield / Math.max(1, data.maxShield)) * 100)}%`;
 
@@ -391,7 +401,8 @@ export class UIManager {
     if (data.combo >= 2) {
       comboEl.classList.remove('hidden');
       const mult = Math.min(8, 1 + Math.floor(data.combo / 4));
-      comboEl.textContent = `${data.combo} HITS // x${mult}`;
+      document.getElementById('hud-combo-text').textContent = `${data.combo} HITS // x${mult}`;
+      document.getElementById('hud-combo-time').style.transform = `scaleX(${data.comboLeft})`;
     } else {
       comboEl.classList.add('hidden');
     }
@@ -413,7 +424,7 @@ export class UIManager {
 
     // Ultimate gauge HUD
     const ultBtn = document.getElementById('btn-hud-ult');
-    const isTouch = window.matchMedia('(max-width: 820px)').matches || 'ontouchstart' in window;
+    const isTouch = isTouchDevice();
     const cooling = data.ultCooldown > 0;
     const charge = cooling ? 100 * (1 - data.ultCooldown / data.ultCooldownTotal) : data.ultCharge;
     document.getElementById('hud-ult-name').textContent = data.ultName;
@@ -541,7 +552,43 @@ export class UIManager {
     if (banner) banner.classList.add('hidden');
   }
 
-  showResult(isVictory, result) {
+  isResultOpen() {
+    return this.screens.result.classList.contains('active');
+  }
+
+  /** The three things worth knowing after a run: what you beat, how close you were, what it buys. */
+  _renderResultHooks(isVictory, result, { records = [], saveData }) {
+    const recordEl = document.getElementById('result-record');
+    recordEl.classList.toggle('hidden', records.length === 0);
+    recordEl.textContent = `NEW ${records.join(' + ')}`;
+
+    const noteEl = document.getElementById('result-note');
+    let note = '';
+    if (result.bossHpLeft) note = `${result.bossName} HAD ${result.bossHpLeft}% HULL LEFT`;
+    else if (isVictory && result.rank !== 'S') note = `${RANK_FLOOR[NEXT_RANK[result.rank]] - result.points} PTS FROM RANK ${NEXT_RANK[result.rank]}`;
+    else if (isVictory) note = result.damageTaken === 0 ? 'FLAWLESS // ZERO DAMAGE TAKEN' : 'TOP RANK SECURED';
+    noteEl.classList.toggle('hidden', !note);
+    noteEl.textContent = note;
+
+    const upgrades = HANGAR_UPGRADES
+      .filter((def) => (saveData.upgrades[def.id] || 0) < def.maxLevel)
+      .map((def) => ({ name: def.name, cost: getUpgradeCost(def, saveData.upgrades[def.id] || 0) }))
+      .sort((a, b) => a.cost - b.cost);
+    document.getElementById('result-upgrade').classList.toggle('hidden', upgrades.length === 0);
+    if (upgrades.length === 0) return;
+    const { name, cost } = upgrades[0];
+    const short = cost - saveData.credits;
+    document.getElementById('res-upgrade-name').textContent = name.toUpperCase();
+    document.getElementById('res-upgrade-gap').textContent = short > 0 ? `${short} CR TO GO` : 'READY IN HANGAR';
+    document.getElementById('res-upgrade-fill').style.width = `${Math.min(100, (saveData.credits / cost) * 100)}%`;
+  }
+
+  showResult(isVictory, result, context) {
+    this._renderResultHooks(isVictory, result, context);
+    const retryBtn = document.getElementById('btn-res-retry');
+    retryBtn.textContent = isTouchDevice() ? 'RETRY' : 'RETRY [R]';
+    retryBtn.classList.toggle('btn-primary', !isVictory);
+    retryBtn.classList.toggle('btn-secondary', isVictory);
     this.screens.result.classList.add('active');
     this.screens.hud.classList.add('hud-paused');
     const isEndless = !!result.isEndless;
@@ -570,7 +617,7 @@ export class UIManager {
 
     document.getElementById('res-score').textContent = result.score.toLocaleString();
     document.getElementById('res-kills').textContent = result.kills;
-    document.getElementById('res-weapon').textContent = `LV.${result.weaponLevel}`;
+    document.getElementById('res-combo').textContent = result.maxCombo;
     document.getElementById('res-credits').textContent = `+${result.credits} CR`;
 
     const nextBtn = document.getElementById('btn-res-next');

@@ -46,6 +46,7 @@ const ui = new UIManager({
   },
 
   onOpenHangar() {
+    abandonRun();
     sound.init();
     sound.playUI();
     ui.showScreen('hangar');
@@ -54,6 +55,7 @@ const ui = new UIManager({
   },
 
   onBackToTitle() {
+    abandonRun();
     sound.playUI();
     ui.setPauseVisible(false);
     ui.showScreen('title');
@@ -109,6 +111,7 @@ const ui = new UIManager({
   },
 
   onRestartSector() {
+    abandonRun();
     sound.playUI();
     if (activeEndlessMode) {
       startEndless();
@@ -193,13 +196,8 @@ const engine = new GameEngine(canvas, sound, {
     Telemetry.track(activeEndlessMode ? 'endless_boss' : 'boss_reached', info);
   },
   onVictory(result) {
-    saveData.hasPlayed = true;
-    saveData.credits += result.credits;
-    saveData.highScore = Math.max(saveData.highScore, result.score);
-    saveData.sectorBestScores[result.sectorId] = Math.max(
-      saveData.sectorBestScores[result.sectorId] || 0,
-      result.score
-    );
+    const records = bankRun(result);
+    saveData.sectorBestRanks[result.sectorId] = bestRank(saveData.sectorBestRanks[result.sectorId], result.rank);
     if (!saveData.completedSectors.includes(result.sectorId)) {
       saveData.completedSectors.push(result.sectorId);
     }
@@ -208,44 +206,83 @@ const engine = new GameEngine(canvas, sound, {
     }
     saveData.lastPlayedSector = Math.min(SECTORS.length, result.sectorId + 1);
     Storage.save(saveData);
-    Telemetry.track('sector_clear', {
-      shipId: saveData.selectedShipId,
-      sectorId: result.sectorId,
-      weaponLevel: result.weaponLevel,
-      score: result.score,
-      kills: result.kills,
-      rank: result.rank
-    });
-    ui.showResult(true, result);
+    trackRun('sector_clear', result);
+    ui.showResult(true, result, { records, saveData });
   },
   onGameOver(result) {
-    saveData.hasPlayed = true;
-    saveData.credits += result.credits;
-    saveData.highScore = Math.max(saveData.highScore, result.score);
-    if (result.isEndless) {
-      saveData.bestEndlessScore = Math.max(saveData.bestEndlessScore || 0, result.score);
-      saveData.bestEndlessWave = Math.max(saveData.bestEndlessWave || 0, result.waveReached || 1);
-      Storage.save(saveData);
-      Telemetry.track('endless_over', {
-        shipId: saveData.selectedShipId,
-        sectorId: result.waveReached || 1,
-        weaponLevel: result.weaponLevel,
-        score: result.score,
-        kills: result.kills
-      });
-    } else {
-      saveData.lastPlayedSector = result.sectorId;
-      Storage.save(saveData);
-      Telemetry.track('game_over', {
-        shipId: saveData.selectedShipId,
-        sectorId: result.sectorId,
-        weaponLevel: result.weaponLevel,
-        score: result.score,
-        kills: result.kills
-      });
-    }
-    ui.showResult(false, result);
+    const records = bankRun(result);
+    if (!result.isEndless) saveData.lastPlayedSector = result.sectorId;
+    Storage.save(saveData);
+    trackRun(result.isEndless ? 'endless_over' : 'game_over', result);
+    ui.showResult(false, result, { records, saveData });
   }
+});
+
+function bestRank(previous, next) {
+  const order = 'SABC';
+  return previous && order.indexOf(previous) <= order.indexOf(next) ? previous : next;
+}
+
+/** Pays out a finished or interrupted run and reports which personal bests it beat. The caller saves. */
+function bankRun(result) {
+  const records = [];
+  const beat = (label, previous, value) => {
+    if (previous > 0 && value > previous) records.push(label);
+    return Math.max(previous, value);
+  };
+  saveData.pendingRun = null;
+  saveData.hasPlayed = true;
+  saveData.credits += result.credits;
+  saveData.highScore = Math.max(saveData.highScore, result.score);
+  if (result.isEndless) {
+    saveData.bestEndlessWave = beat('BEST WAVE', saveData.bestEndlessWave || 0, result.waveReached);
+    saveData.bestEndlessScore = beat('BEST SCORE', saveData.bestEndlessScore || 0, result.score);
+  } else {
+    const best = saveData.sectorBestScores[result.sectorId] || 0;
+    saveData.sectorBestScores[result.sectorId] = beat('SECTOR RECORD', best, result.score);
+  }
+  return records;
+}
+
+function trackRun(eventType, result) {
+  Telemetry.track(eventType, {
+    shipId: result.shipId,
+    sectorId: result.isEndless ? result.waveReached || 1 : result.sectorId,
+    weaponLevel: result.weaponLevel,
+    score: result.score,
+    kills: result.kills,
+    rank: result.rank,
+    duration: result.duration
+  });
+}
+
+function bankAbandoned(result) {
+  bankRun(result);
+  Storage.save(saveData);
+  trackRun(result.isEndless ? 'endless_abandon' : 'run_abandon', result);
+}
+
+/** Leaving a run early still pays what a defeat would have paid. */
+function abandonRun() {
+  const result = engine.peekRun();
+  if (result) bankAbandoned(result);
+}
+
+// Phones often kill a hidden tab without warning, so park the run in the save and settle it on the next visit.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    saveData.pendingRun = engine.peekRun();
+    if (!saveData.pendingRun) return;
+    engine.pause();
+  } else {
+    if (!saveData.pendingRun) return;
+    saveData.pendingRun = null;
+  }
+  Storage.save(saveData);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && ui.isResultOpen()) ui.handlers.onRestartSector();
 });
 
 engine.applySettings(saveData.settings);
@@ -307,6 +344,8 @@ function startEndless() {
   );
 }
 
+if (saveData.pendingRun) bankAbandoned(saveData.pendingRun);
+
 // Boot into live 3D Title Preview & log page visit!
 const urlShip = params.get('ship');
 if (SHIPS.some((ship) => ship.unlocked && ship.id === urlShip)) {
@@ -316,3 +355,4 @@ ui.showScreen('title');
 ui.renderTitle(saveData);
 engine.enterPreview(saveData.selectedShipId, saveData.lastPlayedSector || 1);
 Telemetry.track('page_view');
+setTimeout(() => engine.prewarm(), 700);

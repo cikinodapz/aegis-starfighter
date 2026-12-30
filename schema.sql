@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS events (
   rank TEXT DEFAULT '',
   country TEXT DEFAULT 'XX',
   device TEXT DEFAULT 'Desktop',
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  duration INTEGER DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);

@@ -16,11 +16,14 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 - **Language / Tone:** Communicate casually and clearly in Indonesian when talking to the user; keep in-game UI/copy crisp English sci-fi.
 - **No manual score-submission forms / popups:** Analytics must remain **100% automatic & silent** (`Telemetry.track()` -> `/api/track` -> D1 -> `/stats`). Do NOT re-add manual callsign input or leaderboard submission forms unless explicitly asked.
 - **Full Desktop & Mobile Support:** Every new UI screen, HUD card, or control MUST be responsive for narrow portrait phones (`max-width: 820px`) without covering the 3D playfield or colliding with top/bottom HUD elements.
-- **4 Unlocked Ships Matching Concept Art:**
+- **6 Unlocked Ships Matching Concept Art:**
   - `valkyrie` (**AEGIS VALKYRIE MK-I**, `public/assets/ship_valkyrie.jpg`) — Heavy Assault Striker, Ultimate: `NOVA ORBITAL BARRAGE`.
   - `viper` (**PHANTOM VIPER-X**, `public/assets/ship_viper.jpg`) — Stealth Ion Interceptor, Ultimate: `ION TEMPEST OVERDRIVE`.
   - `sovereign` (**CRIMSON SOVEREIGN**, `public/assets/ship_sovereign.jpg`) — Abyssal Bio-Storm Ravager (glowing crimson lightning-vein armor, demon-jaw vents, towering V-tail fins, violet bio-lightning tendrils, 4 underwing missiles), Ultimate: `ABYSSAL STORM APOCALYPSE`.
-  - `lumina` (**LUMINA VEIL GT**, `public/assets/ship_lumina.png`): Lyra Vale's pearl induction roadster with a transparent cockpit and twin rear nitro exhausts. `PhantomOverdrive.js` drives its six-stage `PHANTOM OVERDRIVE` Ultimate, `PhantomVFX.js` renders it, and `CinematicCamera.js` blends the skippable shots over the combat camera.
+  - `lumina` (**LUMINA VEIL GT**, `public/assets/ship_lumina.jpg`): Lyra Vale's pearl induction roadster with a transparent cockpit and twin rear nitro exhausts. Ultimate: `PRISM REFRACTION LANCE`.
+  - `aether` (`public/assets/ship_aether.jpg`): Ultimate: `SYNAPSE RAIL CONVERGENCE`.
+  - `noctis` (**NOCTIS VEGA**, `public/assets/ship_noctis.jpg`): Ultimate: `CRYO SCISSOR CONVERGENCE`.
+  - `PhantomOverdrive.js`, `PhantomVFX.js` and `VectorReversal.js` are former Ultimates that no ship currently equips. They are still tested; keep them for future passives.
 
 ## 3. Build, Dev & Deploy Workflow (CRITICAL!)
 - **Why `esbuild` instead of Vite:** The local directory name (`Game#1`) contains `#`, which breaks Vite HTML module resolution. **ALWAYS** use the custom esbuild scripts:
@@ -28,6 +31,8 @@ description: Always-on project context, architecture, gotchas, and deployment gu
   - `npm run build` → runs `scripts/build.mjs` (outputs `dist/bundle.js`, `dist/bundle.css`, `dist/index.html`, `dist/assets/`).
   - `npm run deploy` → builds `dist/` and runs `npx wrangler deploy`.
 - **If `schema.sql` is modified:** Run `npx wrangler d1 execute aegis-starfigter-db --remote --file=schema.sql` before deploying.
+- `npm test` runs the unit tests. `npm run sim` plays every sector with bots in about 30 seconds; run it after touching `src/data/balance.js`, waves, bosses or weapons. Targets: 15-25% of `average` bot runs lost over 160 runs (`--runs 16 --bots average`), Sector 1 close to 0%.
+- **Existing D1 databases:** `CREATE TABLE IF NOT EXISTS` never adds columns. Run new files in `migrations/` once with `npx wrangler d1 execute aegis-starfigter-db --remote --file=migrations/<file>.sql` **before** deploying the worker that uses them.
 - **End-of-task checklist for feature updates:** `npm run build` → verify in headless Chrome (no JS errors, check mobile if UI changed) → `npx wrangler deploy` → `git add . && git commit ... && git push origin main`.
 
 ## 4. Codebase Architecture
@@ -37,11 +42,12 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 - `src/data/`:
   - `ships.js`: Ship stats, colors, weapon styles, and Ultimates.
   - `levels.js`: 10 escalating sectors (`Orbital Outpost` → `Omega Citadel`), themes, wave formations, and 10 Sector Boss configs.
+  - `balance.js`: every difficulty knob (HP, damage, XP, ult charge, boss HP per sector, par times) plus the rank formula.
   - `upgrades.js`: 8-tier in-run weapon evolution (`MK-I` → `MK-VIII OMEGA ARSENAL`) + 5 permanent Hangar upgrades.
 - `src/game/`:
   - `ShipBuilder.js`: Procedural 3D meshes (`buildValkyrieMesh`, `buildViperMesh`, `buildEnemyMesh`, `buildBossMesh` with 5 boss archetypes, `buildPickupMesh`, `buildAsteroidMesh`) + cached canvas brushed-armor textures.
   - `WeaponSystem.js`: Primary spread, side cannons, AoE homing missiles, piercing railguns, 3D chain-lightning Tesla arcs, cluster shrapnel bombs, autonomous wing drones, and ship Ultimates.
-  - `EnemyManager.js`: 9 enemy types, wave formations, multi-phase Boss AI (Phase 2 Enraged <50% HP), and hit-flash handling.
+  - `EnemyManager.js`: 9 enemy types, wave formations, multi-phase Boss AI (immune on arrival, phases at 66% and 33% HP), and hit-flash handling.
   - `VFXManager.js`: Scrolling starfield, nebula sprites, asteroids, explosion particles, shockwaves, Tesla 3D lightning lines, camera shake.
   - `GameEngine.js`: Three.js loop (`preview` | `hangar` | `playing` | `paused` | `victory` | `gameover`), portrait FOV & touch offset, collisions, pickups (`weapon`, `missile_pod`, `tesla_coil`, `nova_bomb`, `shield`, `heal`, `ult`, `overdrive`).
   - `InputManager.js`: Keyboard, mouse, and multi-touch (`activeTouchId` tracking).
@@ -53,3 +59,6 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 1. **Extrusion Z-Axis Convention (`ShipBuilder.js`):** `createExtrudedWing` MUST use `geo.rotateX(Math.PI / 2)` (positive `+90°`), so 2D `[x, z]` points map directly to world `(x, z)` where `-Z` is nose/forward and `+Z` is rear/thrusters. Use `createVerticalFin([z, y])` for vertical tail fins.
 2. **Boss Hit-Flash Bug (`EnemyManager.js`):** Never mutate `child.material.emissive.setHex(0xffffff)` directly without per-material original state caching. Always rely on `collectUniqueMaterials(mesh)` caching `_origEmissiveHex` and `_origEmissiveIntensity`.
 3. **Mobile Multi-Touch HUD (`InputManager.js` + `UIManager.js`):** Steering tracks a single `activeTouchId` on `#game-canvas`. Interactive HUD controls (`#btn-hud-ult`, `#btn-hud-pause`) MUST listen to `touchstart` + `pointerdown` with `e.stopPropagation()` and debounce, because browser `click` events can be swallowed while another finger is dragging on the canvas.
+4. **Instanced fire & pooled hulls:** Bolts, enemy bullets, particles and rings have no `Mesh`; `bullet.mesh` is a plain `{ position, rotation }` drawn by `syncVisuals()`. Regular enemies and pickups come from `MeshPool.js`, so release them instead of disposing. Only boss hulls are disposed.
+5. **Hostile fire is always warm:** `threatColor()` in `EnemyManager.js` remaps cool colours, so enemy bullets never look like the player's.
+6. **Every exit banks the run:** Anything that leaves a run early must call `abandonRun()` in `main.js`; a hidden tab parks the run in `saveData.pendingRun`.

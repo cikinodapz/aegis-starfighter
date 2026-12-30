@@ -23,7 +23,13 @@ export const SECTORS = [
       { delay: 4.5, formation: 'v_formation', enemy: 'scout', count: 5 },
       { delay: 4.5, formation: 'pincer', enemy: 'scout', count: 6 },
       { delay: 5.0, formation: 'escort', enemy: 'striker', escort: 'scout', count: 4 },
-      { delay: 5.0, formation: 'v_formation', enemy: 'striker', count: 5 }
+      { delay: 5.0, formation: 'v_formation', enemy: 'striker', count: 5 },
+      { delay: 6.5, formation: 'sine_stream', enemy: 'scout', count: 7 },
+      { delay: 5.0, formation: 'line', enemy: 'striker', count: 5 },
+      { delay: 5.0, formation: 'pincer', enemy: 'weaver', count: 6 },
+      { delay: 5.0, formation: 'swarm', enemy: 'scout', count: 9 },
+      { delay: 5.0, formation: 'v_formation', enemy: 'weaver', count: 7 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'striker', count: 5 }
     ],
     boss: {
       name: 'VANGUARD SENTINEL',
@@ -61,7 +67,12 @@ export const SECTORS = [
       { delay: 4.2, formation: 'sine_stream', enemy: 'weaver', count: 6 },
       { delay: 4.5, formation: 'pincer', enemy: 'striker', count: 6 },
       { delay: 5.0, formation: 'line', enemy: 'weaver', count: 7 },
-      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'scout', count: 5 }
+      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'scout', count: 5 },
+      { delay: 6.5, formation: 'swarm', enemy: 'kamikaze', count: 6 },
+      { delay: 5.0, formation: 'v_formation', enemy: 'striker', count: 7 },
+      { delay: 5.0, formation: 'sine_stream', enemy: 'weaver', count: 8 },
+      { delay: 5.0, formation: 'escort', enemy: 'gunship', escort: 'weaver', count: 6 },
+      { delay: 5.0, formation: 'pincer', enemy: 'weaver', count: 8 }
     ],
     boss: {
       name: 'IRON JAW CRUSHER',
@@ -99,7 +110,11 @@ export const SECTORS = [
       { delay: 4.0, formation: 'escort', enemy: 'gunship', escort: 'scout', count: 5 },
       { delay: 4.8, formation: 'swarm', enemy: 'kamikaze', count: 7 },
       { delay: 4.6, formation: 'v_formation', enemy: 'striker', count: 6 },
-      { delay: 5.2, formation: 'escort', enemy: 'gunship', escort: 'weaver', count: 6 }
+      { delay: 5.2, formation: 'escort', enemy: 'gunship', escort: 'weaver', count: 6 },
+      { delay: 6.5, formation: 'line', enemy: 'shielder', count: 5 },
+      { delay: 5.0, formation: 'sine_stream', enemy: 'weaver', count: 9 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'kamikaze', count: 6 },
+      { delay: 5.0, formation: 'pincer', enemy: 'gunship', count: 6 }
     ],
     boss: {
       name: 'NEBULA WRAITH',
@@ -139,7 +154,11 @@ export const SECTORS = [
       { delay: 4.8, formation: 'sine_stream', enemy: 'weaver', count: 8 },
       { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'kamikaze', count: 6 },
       { delay: 5.2, formation: 'pincer', enemy: 'gunship', count: 6 },
-      { delay: 5.0, formation: 'v_formation', enemy: 'shielder', count: 6 }
+      { delay: 5.0, formation: 'v_formation', enemy: 'shielder', count: 6 },
+      { delay: 6.5, formation: 'sniper_wall', enemy: 'sniper', count: 4 },
+      { delay: 5.0, formation: 'swarm', enemy: 'kamikaze', count: 10 },
+      { delay: 5.0, formation: 'escort', enemy: 'gunship', escort: 'weaver', count: 7 },
+      { delay: 5.0, formation: 'line', enemy: 'striker', count: 8 }
     ],
     boss: {
       name: 'HELIOS VALKYRION',
@@ -179,7 +198,11 @@ export const SECTORS = [
       { delay: 4.8, formation: 'escort', enemy: 'shielder', escort: 'sniper', count: 6 },
       { delay: 5.0, formation: 'swarm', enemy: 'kamikaze', count: 10 },
       { delay: 5.2, formation: 'line', enemy: 'gunship', count: 6 },
-      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'shielder', count: 6 }
+      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'shielder', count: 6 },
+      { delay: 6.5, formation: 'v_formation', enemy: 'elite', count: 5 },
+      { delay: 5.0, formation: 'sniper_wall', enemy: 'sniper', count: 6 },
+      { delay: 5.0, formation: 'sine_stream', enemy: 'weaver', count: 10 },
+      { delay: 5.0, formation: 'pincer', enemy: 'gunship', count: 7 }
     ],
     boss: {
       name: 'GLACIER SOVEREIGN',
@@ -220,7 +243,11 @@ export const SECTORS = [
       { delay: 4.8, formation: 'sniper_wall', enemy: 'sniper', count: 5 },
       { delay: 5.0, formation: 'escort', enemy: 'gunship', escort: 'shielder', count: 7 },
       { delay: 5.0, formation: 'sine_stream', enemy: 'striker', count: 9 },
-      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'sniper', count: 7 }
+      { delay: 5.2, formation: 'escort', enemy: 'bomber', escort: 'sniper', count: 7 },
+      { delay: 6.5, formation: 'v_formation', enemy: 'shielder', count: 7 },
+      { delay: 5.0, formation: 'swarm', enemy: 'kamikaze', count: 12 },
+      { delay: 5.0, formation: 'escort', enemy: 'elite', escort: 'striker', count: 7 },
+      { delay: 5.0, formation: 'line', enemy: 'bomber', count: 6 }
     ],
     boss: {
       name: 'COLOSSUS BEHEMOTH',
@@ -261,7 +288,11 @@ export const SECTORS = [
       { delay: 4.8, formation: 'sniper_wall', enemy: 'sniper', count: 6 },
       { delay: 4.6, formation: 'swarm', enemy: 'kamikaze', count: 12 },
       { delay: 5.0, formation: 'pincer', enemy: 'gunship', count: 8 },
-      { delay: 5.2, formation: 'escort', enemy: 'elite', escort: 'shielder', count: 7 }
+      { delay: 5.2, formation: 'escort', enemy: 'elite', escort: 'shielder', count: 7 },
+      { delay: 6.5, formation: 'v_formation', enemy: 'elite', count: 7 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'sniper', count: 8 },
+      { delay: 5.0, formation: 'sine_stream', enemy: 'striker', count: 11 },
+      { delay: 5.0, formation: 'pincer', enemy: 'elite', count: 8 }
     ],
     boss: {
       name: 'TEMPEST ARCHON',
@@ -303,7 +334,10 @@ export const SECTORS = [
       { delay: 4.8, formation: 'escort', enemy: 'bomber', escort: 'elite', count: 7 },
       { delay: 5.0, formation: 'line', enemy: 'shielder', count: 8 },
       { delay: 5.0, formation: 'v_formation', enemy: 'elite', count: 7 },
-      { delay: 5.2, formation: 'escort', enemy: 'gunship', escort: 'sniper', count: 8 }
+      { delay: 5.2, formation: 'escort', enemy: 'gunship', escort: 'sniper', count: 8 },
+      { delay: 6.5, formation: 'sine_stream', enemy: 'elite', count: 8 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'kamikaze', count: 9 },
+      { delay: 5.0, formation: 'pincer', enemy: 'shielder', count: 9 }
     ],
     boss: {
       name: 'CRIMSON REAPER',
@@ -345,7 +379,10 @@ export const SECTORS = [
       { delay: 4.5, formation: 'swarm', enemy: 'kamikaze', count: 15 },
       { delay: 4.8, formation: 'pincer', enemy: 'bomber', count: 8 },
       { delay: 5.0, formation: 'escort', enemy: 'shielder', escort: 'elite', count: 9 },
-      { delay: 5.0, formation: 'sine_stream', enemy: 'elite', count: 9 }
+      { delay: 5.0, formation: 'sine_stream', enemy: 'elite', count: 9 },
+      { delay: 6.5, formation: 'line', enemy: 'gunship', count: 9 },
+      { delay: 5.0, formation: 'swarm', enemy: 'kamikaze', count: 16 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'sniper', count: 10 }
     ],
     boss: {
       name: 'QUANTUM HYDRA',
@@ -387,7 +424,11 @@ export const SECTORS = [
       { delay: 4.5, formation: 'pincer', enemy: 'elite', count: 10 },
       { delay: 4.8, formation: 'sniper_wall', enemy: 'sniper', count: 8 },
       { delay: 4.8, formation: 'escort', enemy: 'gunship', escort: 'shielder', count: 10 },
-      { delay: 5.0, formation: 'line', enemy: 'elite', count: 10 }
+      { delay: 5.0, formation: 'line', enemy: 'elite', count: 10 },
+      { delay: 6.5, formation: 'swarm', enemy: 'kamikaze', count: 18 },
+      { delay: 5.0, formation: 'escort', enemy: 'bomber', escort: 'elite', count: 11 },
+      { delay: 5.0, formation: 'pincer', enemy: 'gunship', count: 11 },
+      { delay: 5.0, formation: 'v_formation', enemy: 'elite', count: 12 }
     ],
     boss: {
       name: 'OMEGA LEVIATHAN',

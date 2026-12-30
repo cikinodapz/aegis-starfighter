@@ -204,6 +204,7 @@
 
       <!-- IN-GAME HUD -->
       <section id="screen-hud" class="screen hud-layer">
+        <div id="hud-critical" class="hud-critical" aria-hidden="true"></div>
         <div class="hud-top">
           <div class="hud-vitals">
             <div class="hud-sector-tag">
@@ -234,7 +235,7 @@
           <div class="hud-score-box">
             <div class="score-label">SCORE</div>
             <div id="hud-score" class="score-value">000,000</div>
-            <div id="hud-combo" class="combo-badge hidden">x2 COMBO</div>
+            <div id="hud-combo" class="combo-badge hidden"><span id="hud-combo-text">x2 COMBO</span><i id="hud-combo-time"></i></div>
             <div class="hud-flight-controls">
               <button id="btn-hud-camera" type="button" class="btn btn-ghost btn-xs" aria-label="Chase camera" aria-pressed="false" aria-keyshortcuts="C" title="Camera View [C]">VIEW</button>
               <button id="btn-hud-pause" class="btn btn-ghost btn-xs">❚❚ PAUSE</button>
@@ -306,12 +307,19 @@
           <div id="result-kicker" class="result-kicker">SECTOR SECURED</div>
           <h2 id="result-title" class="result-title">MISSION COMPLETE</h2>
           <div id="result-rank" class="result-rank">S</div>
+          <div id="result-record" class="result-record hidden"></div>
+          <p id="result-note" class="result-note hidden"></p>
 
           <div class="result-stats">
             <div class="r-stat"><span>FINAL SCORE</span><strong id="res-score">0</strong></div>
             <div class="r-stat"><span>HOSTILES DESTROYED</span><strong id="res-kills">0</strong></div>
-            <div class="r-stat"><span>WEAPON TIER</span><strong id="res-weapon">MK-I</strong></div>
+            <div class="r-stat"><span>BEST COMBO</span><strong id="res-combo">0</strong></div>
             <div class="r-stat"><span>CREDITS EARNED</span><strong id="res-credits" class="gold">+0 CR</strong></div>
+          </div>
+
+          <div id="result-upgrade" class="result-upgrade">
+            <div class="bar-label"><span id="res-upgrade-name">NEXT UPGRADE</span><span id="res-upgrade-gap">0 CR</span></div>
+            <div class="bar-track"><div id="res-upgrade-fill" class="bar-fill ult"></div></div>
           </div>
 
           <div class="result-actions">
