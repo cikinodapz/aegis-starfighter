@@ -2,7 +2,13 @@ import { SHIPS, getShipById } from '../data/ships.js';
 import { SECTORS, getSectorById } from '../data/levels.js';
 import { RANK_FLOOR } from '../data/balance.js';
 import { HANGAR_UPGRADES, getUpgradeCost } from '../data/upgrades.js';
+import { MODULE_KINDS, describeModule, getModule } from '../data/modules.js';
+import { ALL_CONTRACTS_BONUS, contractsFor, dailyRun, dailyState, msUntilReset, standingText } from '../data/daily.js';
+import { THREAT_NAMES, THREAT_RULES, nextFlight, threatStats, unlockedThreat } from '../data/threat.js';
+import { moduleIcon } from './moduleIcons.js';
 
+// A thumb or a held key from the dogfight must not pick a module by accident.
+const DRAFT_INPUT_LOCK = 380;
 const NEXT_RANK = { A: 'S', B: 'A', C: 'B' };
 
 function isTouchDevice() {
@@ -13,6 +19,7 @@ export class UIManager {
   constructor(handlers) {
     this.handlers = handlers;
     this.selectedSectorId = 1;
+    this.selectedThreat = 0;
     this.bannerTimeout = null;
     this.settingsReturnScreen = 'title';
     const unlockedCount = SHIPS.filter((ship) => ship.unlocked).length;
@@ -22,8 +29,10 @@ export class UIManager {
       title: document.getElementById('screen-title'),
       hangar: document.getElementById('screen-hangar'),
       sectors: document.getElementById('screen-sectors'),
+      daily: document.getElementById('screen-daily'),
       settings: document.getElementById('screen-settings'),
       hud: document.getElementById('screen-hud'),
+      draft: document.getElementById('screen-draft'),
       pause: document.getElementById('screen-pause'),
       result: document.getElementById('screen-result')
     };
@@ -42,6 +51,11 @@ export class UIManager {
     // Hangar
     document.getElementById('btn-hangar-back').addEventListener('click', () => this.handlers.onBackToTitle());
     document.getElementById('btn-hangar-launch').addEventListener('click', () => this.handlers.onOpenSectors());
+
+    // Daily Ops
+    document.getElementById('btn-daily').addEventListener('click', () => this.handlers.onOpenDaily());
+    document.getElementById('btn-daily-back').addEventListener('click', () => this.handlers.onBackToTitle());
+    document.getElementById('btn-daily-launch').addEventListener('click', () => this.handlers.onStartDaily());
 
     // Sectors
     document.getElementById('btn-sectors-back').addEventListener('click', () => this.handlers.onBackToTitle());
@@ -99,7 +113,7 @@ export class UIManager {
     document.getElementById('btn-pause-quit').addEventListener('click', () => this.handlers.onBackToTitle());
 
     // Result
-    document.getElementById('btn-res-next').addEventListener('click', () => this.handlers.onNextSector());
+    document.getElementById('btn-res-next').addEventListener('click', () => this.handlers.onNextFlight(this.nextFlight));
     document.getElementById('btn-res-retry').addEventListener('click', () => this.handlers.onRestartSector());
     document.getElementById('btn-res-hangar').addEventListener('click', () => this.handlers.onOpenHangar());
     document.getElementById('btn-res-menu').addEventListener('click', () => this.handlers.onBackToTitle());
@@ -132,6 +146,9 @@ export class UIManager {
         ? `BEST: W${saveData.bestEndlessWave} • ${(saveData.bestEndlessScore || 0).toLocaleString()}`
         : 'INFINITE ABYSS';
     document.getElementById('hangar-credits-sub').textContent = `${saveData.credits} CR`;
+    const daily = dailyState(saveData);
+    const done = contractsFor(daily.day).filter(({ goal }, i) => daily.progress[i] >= goal).length;
+    document.getElementById('daily-sub').textContent = `${done} / 3 CONTRACTS`;
 
     const tabsEl = document.getElementById('preview-ship-tabs');
     tabsEl.innerHTML = '';
@@ -154,8 +171,46 @@ export class UIManager {
         <h4>${activeShip.name}</h4>
         <p>${activeShip.class}${activeShip.pilot ? ` / ${activeShip.pilot}` : ''}</p>
         <div class="preview-mini-ult">ULT: ${activeShip.ultimate.shortName}</div>
+        <div class="preview-mini-passive">PASSIVE: ${activeShip.passive.name}</div>
       </div>
     `;
+  }
+
+  renderDaily(saveData) {
+    const daily = dailyState(saveData);
+    const { shipId, modules } = dailyRun(daily.day);
+    const ship = getShipById(shipId);
+    const minutes = Math.ceil(msUntilReset() / 60_000);
+    document.getElementById('daily-reset').textContent = `NEW OPS IN ${Math.floor(minutes / 60)}H ${minutes % 60}M`;
+    document.getElementById('daily-credits').textContent = saveData.credits;
+    document.getElementById('daily-ship').innerHTML = `
+      <img class="ship-art-${ship.id}" src="${ship.image}" alt="${ship.name}" />
+      <div class="preview-mini-info">
+        <h4>${ship.name}</h4>
+        <p>${ship.class}</p>
+        <div class="preview-mini-passive">PASSIVE: ${ship.passive.name}</div>
+      </div>
+    `;
+    this.renderBuild('daily-build', Object.fromEntries(modules.map((id) => [id, 1])));
+    document.getElementById('daily-best').textContent = daily.bestScore > 0
+      ? `${daily.bestScore.toLocaleString()} // WAVE ${daily.bestWave}`
+      : 'NOT FLOWN YET';
+    const standing = document.getElementById('daily-standing');
+    standing.classList.toggle('hidden', !daily.standing);
+    if (daily.standing) standing.textContent = standingText(daily.standing);
+
+    document.getElementById('daily-contracts').innerHTML = contractsFor(daily.day).map(({ text, goal, reward }, i) => {
+      const progress = daily.progress[i];
+      const done = progress >= goal;
+      return `
+        <div class="contract ${done ? 'done' : ''}">
+          <div class="contract-head"><span>${text}</span><strong>${done ? 'PAID' : `+${reward} CR`}</strong></div>
+          <div class="bar-track"><div class="bar-fill ${done ? 'hp' : 'weapon'}" style="width:${(progress / goal) * 100}%"></div></div>
+          <div class="contract-count">${done ? 'COMPLETE' : `${progress} / ${goal}`}</div>
+        </div>
+      `;
+    }).join('');
+    document.getElementById('daily-bonus').textContent = `FINISH ALL THREE: +${ALL_CONTRACTS_BONUS} CR`;
   }
 
   renderHangar(saveData) {
@@ -209,6 +264,7 @@ export class UIManager {
       <p style="color: var(--gold); margin-top: 6px; font-weight: 700;">
         ULTIMATE: ${selected.ultimate.name} — ${selected.ultimate.description}
       </p>
+      <p class="passive-line">PASSIVE: ${selected.passive.name} — ${selected.passive.description}</p>
     `;
 
     // Render Permanent Upgrades
@@ -247,6 +303,7 @@ export class UIManager {
 
   renderSectors(saveData, focusSectorId = null) {
     if (focusSectorId) {
+      if (focusSectorId !== this.selectedSectorId) this.selectedThreat = 0;
       this.selectedSectorId = focusSectorId;
     } else if (this.selectedSectorId > saveData.highestUnlockedSector) {
       this.selectedSectorId = saveData.highestUnlockedSector;
@@ -266,10 +323,10 @@ export class UIManager {
       tile.innerHTML = `
         <div class="sector-num">
           <span>SECTOR ${String(sec.id).padStart(2, '0')}</span>
-          <span class="sector-cleared">${cleared ? '✓ CLEARED' : unlocked ? 'OPEN' : '🔒 LOCKED'}</span>
+          <span class="sector-cleared">${cleared ? `✓ ${saveData.sectorThreat[sec.id] ? THREAT_NAMES[saveData.sectorThreat[sec.id]] : 'CLEARED'}` : unlocked ? 'OPEN' : '🔒 LOCKED'}</span>
         </div>
         <div class="sector-name">${sec.name}</div>
-        <div class="sector-threat">THREAT: ${sec.threatLabel}</div>
+        <div class="sector-threat">DANGER: ${sec.threatLabel}</div>
       `;
 
       if (unlocked) {
@@ -284,6 +341,9 @@ export class UIManager {
 
     const sec = getSectorById(this.selectedSectorId);
     const best = saveData.sectorBestScores[sec.id] || 0;
+    const openThreat = unlockedThreat(saveData, sec.id);
+    const threat = this.selectedThreat = Math.min(this.selectedThreat, openThreat);
+    const terms = threatStats(threat);
     const detail = document.getElementById('sector-detail');
     detail.innerHTML = `
       <div>
@@ -291,11 +351,20 @@ export class UIManager {
         <h3>${sec.name}</h3>
         <p style="color: var(--muted); margin-top: 8px; line-height: 1.45;">${sec.description}</p>
         <div class="detail-meta">
-          <div><span>Threat Level</span><strong style="color: var(--gold)">${sec.threatLabel} (${sec.difficulty}/10)</strong></div>
+          <div><span>Danger</span><strong style="color: var(--gold)">${sec.threatLabel} (${sec.difficulty}/10)</strong></div>
           <div><span>Hostile Waves</span><strong>${sec.waves.length} Waves + Boss</strong></div>
           <div><span>Sector Boss</span><strong style="color: var(--red)">${sec.boss.name}</strong></div>
-          <div><span>Clear Bounty</span><strong style="color: var(--gold)">+${sec.rewardCredits} CR</strong></div>
+          <div><span>Clear Bounty</span><strong style="color: var(--gold)">+${Math.round(sec.rewardCredits * terms.bounty)} CR</strong></div>
           <div><span>Best Score</span><strong>${best.toLocaleString()}</strong></div>
+        </div>
+        <div class="threat-box">
+          ${openThreat === 0 ? '<p class="threat-rule">Clear this sector to open Threat Levels: harder fights, bigger bounties.</p>' : `
+            <div class="threat-picker" role="group" aria-label="Threat Level">
+              ${THREAT_NAMES.map((name, level) => `<button type="button" class="threat-pip" data-level="${level}" aria-label="${name}" aria-pressed="${level === threat}" ${level > openThreat ? 'disabled' : ''}>${level === 0 ? 'STD' : name.split(' ')[1]}</button>`).join('')}
+            </div>
+            <div class="threat-terms"><strong>${THREAT_NAMES[threat]}</strong><span>${threat > 0 ? `+${Math.round((terms.bounty - 1) * 100)}% credits and score` : ''}</span></div>
+            <ul class="threat-rules">${(threat === 0 ? [THREAT_RULES[0]] : THREAT_RULES.slice(1, threat + 1)).map((rule) => `<li>${rule}</li>`).join('')}</ul>
+          `}
         </div>
       </div>
       <button id="btn-deploy-sector" class="btn btn-primary btn-full">
@@ -303,8 +372,13 @@ export class UIManager {
       </button>
     `;
 
+    detail.querySelectorAll('.threat-pip').forEach((pip) => pip.addEventListener('click', () => {
+      this.selectedThreat = Number(pip.dataset.level);
+      this.renderSectors(saveData);
+      document.querySelector(`.threat-pip[data-level="${this.selectedThreat}"]`).focus();
+    }));
     document.getElementById('btn-deploy-sector').addEventListener('click', () => {
-      this.handlers.onStartSector(sec.id);
+      this.handlers.onStartSector(sec.id, threat);
     });
   }
 
@@ -365,6 +439,55 @@ export class UIManager {
     else button.setAttribute('aria-pressed', String(chase));
   }
 
+  isDraftOpen() {
+    return this.screens.draft.classList.contains('active');
+  }
+
+  showDraft(options, owned) {
+    this.draftOpenedAt = performance.now();
+    const touch = isTouchDevice();
+    document.getElementById('draft-sub').textContent = touch ? 'TAP ONE TO INSTALL' : 'CLICK OR PRESS 1 / 2 / 3';
+    const cards = document.getElementById('draft-cards');
+    cards.replaceChildren(...options.map((module, i) => {
+      const level = (owned[module.id] || 0) + 1;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'draft-card';
+      card.dataset.kind = module.kind;
+      card.style.setProperty('--i', i);
+      card.innerHTML = `
+        <span class="draft-icon">${moduleIcon(module.id)}</span>
+        <span class="draft-kind">${MODULE_KINDS[module.kind]}${level > 1 ? ` // LV.${level}` : ''}</span>
+        <strong class="draft-name">${module.name}</strong>
+        <span class="draft-desc">${describeModule(module, owned)}</span>
+        ${touch ? '' : `<kbd>${i + 1}</kbd>`}
+      `;
+      card.addEventListener('click', () => this.pickDraft(i));
+      return card;
+    }));
+    this.draftOptions = options;
+    this.renderBuild('draft-build', owned);
+    this.screens.draft.classList.add('active');
+  }
+
+  pickDraft(index) {
+    const module = this.draftOptions?.[index];
+    if (!module || !this.isDraftOpen() || performance.now() - this.draftOpenedAt < DRAFT_INPUT_LOCK) return;
+    this.screens.draft.classList.remove('active');
+    this.handlers.onPickModule(module.id);
+  }
+
+  /** Lists installed modules as chips; hidden while there are none. */
+  renderBuild(elementId, owned = {}) {
+    const ids = Object.keys(owned);
+    const el = document.getElementById(elementId);
+    el.classList.toggle('hidden', ids.length === 0);
+    el.innerHTML = ids.map((id) => {
+      const { name, kind } = getModule(id);
+      return `<span class="build-chip" data-kind="${kind}">${moduleIcon(id)}${name}${owned[id] > 1 ? ` ×${owned[id]}` : ''}</span>`;
+    }).join('');
+  }
+
   setPauseVisible(visible) {
     this.screens.hud.classList.toggle('hud-paused', !!visible);
     if (visible) {
@@ -377,8 +500,10 @@ export class UIManager {
 
   updateHud(data) {
     document.getElementById('hud-sector-name').textContent = data.isEndless
-      ? '∞ INFINITE ABYSS'
-      : `SECTOR ${String(data.sectorId).padStart(2, '0')} // ${data.sectorName}`;
+      ? data.isDaily ? 'DAILY RUN' : '∞ INFINITE ABYSS'
+      : data.threat > 0
+        ? `S${String(data.sectorId).padStart(2, '0')} // ${THREAT_NAMES[data.threat]}`
+        : `SECTOR ${String(data.sectorId).padStart(2, '0')} // ${data.sectorName}`;
     document.getElementById('hud-wave-tag').textContent = data.boss
       ? data.isEndless
         ? `W${data.waveCurrent} • BOSS`
@@ -392,6 +517,9 @@ export class UIManager {
 
     this.screens.hud.classList.toggle('is-critical', data.critical);
     this.screens.hud.classList.toggle('has-boss', !!data.boss);
+    this.screens.hud.classList.toggle('is-flow', data.flowActive);
+    document.getElementById('hud-flow-text').textContent = data.flowActive ? 'SCORE x2' : `${Math.floor(data.flow * 100)}%`;
+    document.getElementById('hud-flow-fill').style.width = `${data.flow * 100}%`;
 
     document.getElementById('hud-shield-text').textContent = `${data.shield} / ${data.maxShield}`;
     document.getElementById('hud-shield-fill').style.width = `${Math.max(0, (data.shield / Math.max(1, data.maxShield)) * 100)}%`;
@@ -444,7 +572,12 @@ export class UIManager {
     if (data.boss) {
       bossBox.classList.remove('hidden');
       const turretNote = data.boss.aliveTurrets > 0 ? ` [${data.boss.aliveTurrets} TURRET${data.boss.aliveTurrets > 1 ? 'S' : ''}]` : '';
-      document.getElementById('hud-boss-name').textContent = `${data.boss.name} — ${data.boss.title}${turretNote}`;
+      const { signature, exposed } = data.boss;
+      bossBox.classList.toggle('is-signature', !!signature);
+      bossBox.classList.toggle('is-exposed', exposed > 0);
+      document.getElementById('hud-boss-name').textContent = signature
+        ? `⚠ ${signature}`
+        : exposed > 0 ? `EXPOSED // DAMAGE x${exposed}` : `${data.boss.name} — ${data.boss.title}${turretNote}`;
       document.getElementById('hud-boss-hp').textContent = `${data.boss.hp.toLocaleString('en-US')} / ${data.boss.maxHp.toLocaleString('en-US')}`;
 
       const totalLayers = Math.max(1, data.boss.layers || 1);
@@ -557,7 +690,12 @@ export class UIManager {
   }
 
   /** The three things worth knowing after a run: what you beat, how close you were, what it buys. */
-  _renderResultHooks(isVictory, result, { records = [], saveData }) {
+  _renderResultHooks(isVictory, result, { records = [], progress = [], saveData }) {
+    const progressEl = document.getElementById('result-progress');
+    progressEl.classList.toggle('hidden', progress.length === 0);
+    progressEl.innerHTML = progress.map(({ text, value, done }) =>
+      `<div class="${done ? 'done' : ''}"><span>${text}</span><strong>${value}</strong></div>`).join('');
+
     const recordEl = document.getElementById('result-record');
     recordEl.classList.toggle('hidden', records.length === 0);
     recordEl.textContent = `NEW ${records.join(' + ')}`;
@@ -583,8 +721,20 @@ export class UIManager {
     document.getElementById('res-upgrade-fill').style.width = `${Math.min(100, (saveData.credits / cost) * 100)}%`;
   }
 
+  /** Arrives shortly after a Daily Run ends; ignored if the pilot has already moved on. */
+  setDailyStanding(text) {
+    if (!this.isResultOpen() || !this.resultDay) return;
+    const noteEl = document.getElementById('result-note');
+    noteEl.textContent = text;
+    noteEl.classList.remove('hidden');
+    noteEl.classList.add('standing');
+  }
+
   showResult(isVictory, result, context) {
+    this.resultDay = result.day;
+    document.getElementById('result-note').classList.remove('standing');
     this._renderResultHooks(isVictory, result, context);
+    this.renderBuild('result-build', result.modules);
     const retryBtn = document.getElementById('btn-res-retry');
     retryBtn.textContent = isTouchDevice() ? 'RETRY' : 'RETRY [R]';
     retryBtn.classList.toggle('btn-primary', !isVictory);
@@ -594,16 +744,18 @@ export class UIManager {
     const isEndless = !!result.isEndless;
     const isFinalClear = isVictory && result.sectorId >= SECTORS.length;
 
-    document.getElementById('result-kicker').textContent = isEndless
+    document.getElementById('result-kicker').textContent = result.day
+      ? `DAILY RUN ${result.day} — ${result.bossesDefeated} BOSS${result.bossesDefeated === 1 ? '' : 'ES'}`
+      : isEndless
       ? `ABYSS SURVIVED — WAVE ${result.waveReached || 1} (${result.bossesDefeated || 0} BOSSES)`
       : isVictory
         ? isFinalClear
           ? 'GALACTIC CAMPAIGN CONQUERED!'
-          : `SECTOR ${String(result.sectorId).padStart(2, '0')} SECURED`
+          : `SECTOR ${String(result.sectorId).padStart(2, '0')} SECURED${result.threat ? ` // ${THREAT_NAMES[result.threat]}` : ''}`
         : `SECTOR ${String(result.sectorId).padStart(2, '0')} FAILED`;
 
     document.getElementById('result-title').textContent = isEndless
-      ? 'INFINITE ABYSS ENDED'
+      ? result.day ? 'DAILY RUN FILED' : 'INFINITE ABYSS ENDED'
       : isVictory
         ? isFinalClear
           ? 'ARMADA DESTROYED'
@@ -612,6 +764,7 @@ export class UIManager {
 
     const rankEl = document.getElementById('result-rank');
     rankEl.textContent = isEndless ? `W${result.waveReached || 1}` : isVictory ? result.rank : '✕';
+    rankEl.classList.toggle('wide', rankEl.textContent.length > 2);
     rankEl.style.color = isEndless ? 'var(--cyan)' : isVictory ? 'var(--gold)' : 'var(--red)';
     rankEl.style.borderColor = isEndless ? 'var(--cyan)' : isVictory ? 'var(--gold)' : 'var(--red)';
 
@@ -621,11 +774,11 @@ export class UIManager {
     document.getElementById('res-credits').textContent = `+${result.credits} CR`;
 
     const nextBtn = document.getElementById('btn-res-next');
-    if (!isEndless && isVictory && result.sectorId < SECTORS.length) {
-      nextBtn.classList.remove('hidden');
-      nextBtn.textContent = `SECTOR ${String(result.sectorId + 1).padStart(2, '0')} →`;
-    } else {
-      nextBtn.classList.add('hidden');
+    this.nextFlight = isVictory ? nextFlight(result, SECTORS.length) : null;
+    nextBtn.classList.toggle('hidden', !this.nextFlight);
+    if (this.nextFlight) {
+      const { sectorId, threat } = this.nextFlight;
+      nextBtn.textContent = `${threat > 0 ? THREAT_NAMES[threat] : `SECTOR ${String(sectorId).padStart(2, '0')}`} →`;
     }
   }
 }

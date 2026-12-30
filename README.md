@@ -32,6 +32,12 @@
 - **6 Unlocked Playable Starfighters** — Switch live on the 3D Title Preview or inspect them in the interactive 360° Hangar turntable.
 - **8-Tier Diverse Weapon Evolution (`MK-I` → `MK-VIII OMEGA`)** — Evolve far beyond extra bullets: unlock **AoE Homing Missiles**, **Piercing Hyper-Railguns**, **Chain-Lightning Tesla Arcs**, **Nova Cluster Shrapnel Bombs**, and **Autonomous Combat Wing-Drones**.
 - **10 Escalating Deep-Space Sectors & Multi-Phase Bosses** — 9 enemy archetypes and 10 Sector Bosses featuring 5 distinct 3D dreadnought architectures and **three combat phases** that escalate at 66% and 33% HP.
+- **Overclock Draft** — Time stops twice per sector (and after every third Endless wave) to offer three of 16 modules, from ricocheting bolts to a glass cannon. Every run becomes a different build.
+- **Flow State** — Chain grazes and kills to fill the Flow meter. The enemy slows down, you do not, and score doubles until you get hit.
+- **Boss Signature Moves** — Every boss archetype has one telegraphed move to learn, from Jaw Slam to Omega Collapse. Survive it and the hull is exposed for 1.5x damage.
+- **Threat Levels** — Replay any cleared sector at Threat I to V: faster fire, bigger waves, parting shots, and up to +125% credits and score.
+- **Daily Ops** — One seeded Daily Run that is identical for every pilot, with an automatic standing (no sign-up, no forms), plus three contracts a day.
+- **Live Asteroid Fields** — Shoot them, dodge them, or use them as cover. They stop enemy fire too.
 - **Zero-Asset Procedural Web Audio Synth** — Dynamic compressor-mastered arcade SFX (combo-climbing kill chimes, layered lasers, missile jet-whoosh, railgun snap, crackling Tesla arcs, 3-stage boss detonations) + adaptive synthwave BGM (Menu / Combat / Boss).
 - **Cloudflare Workers + D1 Live Telemetry** — Automatic, silent visitor & gameplay analytics dashboard at `/stats` (unique pilots, countries, device split, ship popularity, sector funnel, top mission scores).
 
@@ -49,6 +55,15 @@
 ---
 | **AETHER ARC-LANCE**<br/>*Twin-Prong Arc-Rail Interceptor* | <img src="public/assets/ship_aether.jpg" alt="Cobalt Aether Arc-Lance" width="220" /> | **Hull / Shield:** `125` / `100` &nbsp; **Speed:** `34`<br/>**Ultimate: `SYNAPSE RAIL CONVERGENCE`** channels three rail beams, branching lightning, and cryo-arc missiles. |
 | **NOCTIS VEGA**<br/>*Vector Defense Interceptor* | <img src="public/assets/ship_noctis.jpg" alt="Noctis Vega concept art with graphite armor, blade wings, and icy blue exhaust" width="220" /> | **Hull / Shield:** `115` / `110` &nbsp; **Speed:** `36`<br/>**Ultimate: `CRYO SCISSOR CONVERGENCE`** opens with 1.5s of Phase Invulnerability, then sweeps four counter-rotating cryo-crimson beams with piercing lances and homing warheads. |
+
+| Ship | Passive |
+| :--- | :--- |
+| Valkyrie | **Breacher Hull:** ramming hurts 65% less, keeps your combo and sets off a shockwave |
+| Viper-X | **Phase Edge:** grazes reach further and charge Flow and the ultimate twice as fast |
+| Sovereign | **Blood Harvest:** every kill repairs a sliver of hull |
+| Lumina | **Slipstream:** up to +35% fire rate at full speed |
+| Aether | **Synapse Chain:** every 5th combo kill discharges an arc through 3 targets |
+| Noctis | **Vector Gate:** every 6 seconds, one shot that would hit you is sent back |
 
 ## 📸 Visual Preview
 
@@ -126,6 +141,7 @@ Collect **Power Cores** and **Special Weapon Crates** (`Missile Pod`, `Tesla Coi
 | :--- | :--- | :--- |
 | **Move Fighter** | `W A S D` or Arrow Keys `↑ ↓ ← →` *(optional Mouse Steering in Settings)* | Drag anywhere on screen *(auto-offset above finger)* |
 | **Fire Weapons** | `SPACE` or Left Click *(or toggle **Auto-Fire** in Settings)* | Auto-fires while dragging |
+| **Pick a Module** | `1` / `2` / `3` or click | Tap a card |
 | **Ultimate Skill** | `E`, `SHIFT`, `Q`, `X`, or Right Click | Tap the glowing **Ultimate Gauge** (bottom-right) |
 | **Pause** | `ESC` or `P` | Tap **Pause** (top-right) |
 

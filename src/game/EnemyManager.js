@@ -3,6 +3,8 @@ import { buildBossMesh } from './ShipBuilder.js';
 import { BALANCE, BOSS_PHASES } from '../data/balance.js';
 import { InstancedBatch, glowMaterial, softGlowTexture } from './InstancedBatch.js';
 import { enemyMeshes } from './MeshPool.js';
+import { BRACED_DAMAGE, EXPOSED_DAMAGE, EXPOSED_SECONDS, SIGNATURES } from './BossSignatures.js';
+import { threatStats } from '../data/threat.js';
 
 const ENEMY_STATS = {
   scout:    { hp: 32,  speed: 11.5, fireRate: 2.1, score: 100, xp: 15, radius: 1.2, color: 0xff5a5a },
@@ -23,6 +25,7 @@ const PHASE_PACE = [
   { cadence: 1.4, strafe: 1.28, spin: 2.4 }
 ];
 const PHASE_IMMUNITY = 0.9;
+const STRAFE_WIDTH = 11.5;
 
 export const ENEMY_TYPES = Object.keys(ENEMY_STATS);
 
@@ -94,6 +97,9 @@ export class EnemyManager {
     this.enemyBullets = [];
     this.telegraphs = [];
     this.boss = null;
+    this.rules = threatStats();
+    this.damageScale = 1;
+    this.onSignature = null; // (stage: 'start' | 'exposed', boss)
 
     this.bulletGeo = new THREE.SphereGeometry(0.32, 8, 8);
     this.sniperGeo = new THREE.CylinderGeometry(0.14, 0.14, 2.0, 8);
@@ -160,8 +166,8 @@ export class EnemyManager {
   }
 
   spawnWave(wave, sectorDifficulty) {
-    const hpScale = 1 + (sectorDifficulty - 1) * BALANCE.enemyHpPerLevel;
-    const count = wave.count;
+    const hpScale = (1 + (sectorDifficulty - 1) * BALANCE.enemyHpPerLevel) * this.rules.hull;
+    const count = wave.count + this.rules.extraShips;
     const formation = wave.formation;
 
     for (let i = 0; i < count; i++) {
@@ -243,7 +249,7 @@ export class EnemyManager {
     mesh.position.set(0, 0, -52);
     this.scene.add(mesh);
 
-    const maxHp = Math.round(bossDef.hp * hpMultiplier);
+    const maxHp = Math.round(bossDef.hp * hpMultiplier * this.rules.hull);
     const mounts = mesh.userData.turretMounts || [];
     const mountMeshes = mounts.map((m) => m.mesh);
     const turretMaxHp = Math.max(180, Math.round(maxHp * BALANCE.turretHpShare));
@@ -275,6 +281,14 @@ export class EnemyManager {
       arriving: true,
       immuneTimer: 0,
       phase: 0,
+      strafeAngle: 0,
+      // Signature move state, see BossSignatures.js. `anchored` hands the hull's movement to the move.
+      signature: null,
+      signatureTimer: BALANCE.signature.first / this.rules.signatureRate,
+      exposedTimer: 0,
+      exposedPulse: 0,
+      anchored: false,
+      drift: null,
       damageSparkTimer: 0,
       dead: false
     };
@@ -304,6 +318,19 @@ export class EnemyManager {
 
   isImmune(enemy) {
     return !!enemy && (enemy.arriving === true || enemy.immuneTimer > 0);
+  }
+
+  /** Damage factor: a boss is braced during its signature move and wide open right after. */
+  exposure(enemy) {
+    return enemy.exposedTimer > 0 ? EXPOSED_DAMAGE : enemy.signature ? BRACED_DAMAGE : 1;
+  }
+
+  /** Threat IV: a destroyed ship still gets one slow, aimed shot off. Point-blank kills are spared. */
+  partingShot(enemy, playerPos) {
+    const { position } = enemy.mesh;
+    if (position.z > playerPos.z - 7 || position.z < -34) return;
+    const angle = Math.atan2(playerPos.x - position.x, playerPos.z - position.z);
+    this._spawnEnemyBullet(position, Math.sin(angle) * 15, Math.cos(angle) * 15, enemy.color, 10 * this.damageScale);
   }
 
   damageTurret(turret, amount) {
@@ -395,7 +422,7 @@ export class EnemyManager {
     const pulse = 0.72 + Math.sin(progress * 44) * 0.28;
     const narrow = t.width * (1.2 - progress * 0.45);
     t.outer.scale.set(narrow * (0.9 + pulse * 0.2), 1, fullLen);
-    t.core.scale.set(Math.max(0.08, narrow * 0.24), 1, fullLen);
+    t.core.scale.set(THREE.MathUtils.clamp(narrow * 0.24, 0.08, 0.7), 1, fullLen);
     t.outerMat.opacity = (0.28 + progress * 0.48) * pulse;
     t.coreMat.opacity = 0.45 + progress * 0.52;
   }
@@ -442,7 +469,11 @@ export class EnemyManager {
         enemy.phase++;
         enemy.immuneTimer = PHASE_IMMUNITY;
         enemy.fireTimer = Math.max(enemy.fireTimer, PHASE_IMMUNITY + 0.35);
-        this.clearTelegraphs();
+        // A move already under way keeps going, warnings included; otherwise the new phase opens with one.
+        if (!enemy.signature) {
+          enemy.signatureTimer = Math.min(enemy.signatureTimer, BALANCE.signature.afterPhase);
+          this.clearTelegraphs();
+        }
         this.clearEnemyBullets();
         this.vfx.spawnShockwave(enemy.mesh.position, enemy.color, 11);
         this.vfx.addShake(0.8);
@@ -486,7 +517,8 @@ export class EnemyManager {
 
   update(dt, playerPos, sectorDifficulty) {
     const bulletSpeedScale = Math.min(2.15, 1 + (sectorDifficulty - 1) * 0.065);
-    const damageScale = BALANCE.enemyDamage * (1 + (sectorDifficulty - 1) * BALANCE.enemyDamagePerLevel);
+    const damageScale = BALANCE.enemyDamage * (1 + (sectorDifficulty - 1) * BALANCE.enemyDamagePerLevel) * this.rules.damage;
+    this.damageScale = damageScale;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -553,7 +585,7 @@ export class EnemyManager {
       }
 
       if (e.mesh.position.z > -36 && e.mesh.position.z < playerPos.z - 2) {
-        e.fireTimer -= dt;
+        e.fireTimer -= dt * this.rules.cadence;
         if (e.fireTimer <= 0) {
           e.fireTimer = e.fireRate;
           const pos = e.mesh.position.clone();
@@ -609,6 +641,14 @@ export class EnemyManager {
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
       b.life -= dt;
+      if (b.hold > 0) {
+        b.hold -= dt;
+        continue;
+      }
+      if (b.turn) {
+        const cos = Math.cos(b.turn * dt), sin = Math.sin(b.turn * dt);
+        [b.vx, b.vz] = [b.vx * cos + b.vz * sin, b.vz * cos - b.vx * sin];
+      }
       b.mesh.position.x += b.vx * dt;
       b.mesh.position.z += b.vz * dt;
       if (b.life <= 0 || b.mesh.position.z > 26 || b.mesh.position.z < -60 || Math.abs(b.mesh.position.x) > 36) {
@@ -637,6 +677,66 @@ export class EnemyManager {
         this._positionTelegraph(t, progress);
       }
     }
+  }
+
+  /** Advances the boss's signature move. Returns true while it owns the fight and regular fire should hold. */
+  _updateSignature(boss, dt, shot) {
+    if (boss.exposedTimer > 0) {
+      boss.exposedTimer -= dt;
+      boss.exposedPulse -= dt;
+      if (boss.exposedPulse <= 0) {
+        boss.exposedPulse = 0.28;
+        this.vfx.spawnFlash(boss.mesh.position, 0xffc43d, 15, 0.34);
+      }
+      return true;
+    }
+    if (!boss.signature) {
+      boss.signatureTimer -= dt;
+      if (boss.signatureTimer > 0) return false;
+      const move = SIGNATURES[boss.bossDef.archetype] ?? SIGNATURES.sentinel;
+      const ctx = { ...shot, m: this, boss, dt };
+      boss.signature = { name: move.name, ctx, script: move.script(ctx), wait: 0.7 };
+      this.clearTelegraphs();
+      this.sound.playBossWarning();
+      this.vfx.spawnShockwave(boss.mesh.position, boss.color, 9);
+      this.onSignature?.('start', boss);
+    }
+
+    const { signature } = boss;
+    signature.ctx.dt = dt;
+    signature.wait -= dt;
+    while (signature.wait <= 0) {
+      const { value, done } = signature.script.next();
+      if (done) {
+        this._endSignature(boss);
+        boss.exposedTimer = EXPOSED_SECONDS;
+        boss.exposedPulse = 0;
+        this.onSignature?.('exposed', boss);
+        break;
+      }
+      if (!value) {
+        signature.wait = 0;
+        break;
+      }
+      signature.wait += value;
+    }
+    return true;
+  }
+
+  _endSignature(boss) {
+    boss.signature = null;
+    boss.signatureTimer = BALANCE.signature.every / this.rules.signatureRate;
+    boss.mesh.visible = true;
+    if (!boss.anchored) return;
+    boss.anchored = false;
+    // Pick the patrol up from wherever the move left the hull, and ease out what is left of the difference.
+    boss.strafeAngle = Math.asin(THREE.MathUtils.clamp(boss.mesh.position.x / STRAFE_WIDTH, -1, 1));
+    const patrol = this._patrolPoint(boss);
+    boss.drift = { x: boss.mesh.position.x - patrol.x, z: boss.mesh.position.z - patrol.z, left: 1 };
+  }
+
+  _patrolPoint(boss) {
+    return { x: Math.sin(boss.strafeAngle) * STRAFE_WIDTH, z: boss.targetZ + Math.cos(boss.age * 0.9) * 2.2 };
   }
 
   _updateBoss(boss, dt, playerPos, bulletSpeedScale, damageScale, difficulty, moveDt) {
@@ -692,32 +792,48 @@ export class EnemyManager {
       }
     }
 
-    if (boss.mesh.position.z < boss.targetZ) {
+    // Only on the way in: the patrol itself dips behind targetZ, and must not count as arriving again.
+    if (boss.arriving) {
       boss.mesh.position.z += 12 * moveDt;
-      return;
+      if (boss.mesh.position.z < boss.targetZ) return;
+      boss.arriving = false;
+      boss.drift = { x: 0, z: boss.mesh.position.z - this._patrolPoint(boss).z, left: 1 };
     }
-    boss.arriving = false;
 
-    const strafeSpeed = pace.strafe;
-    // Integrated rather than derived from age, so a phase change alters speed without teleporting the hull.
-    boss.strafeAngle = (boss.strafeAngle || 0) + strafeSpeed * moveDt;
-    boss.mesh.position.x = Math.sin(boss.strafeAngle) * 11.5;
-    boss.mesh.position.z = boss.targetZ + Math.cos(boss.age * 0.9) * 2.2;
-    boss.mesh.rotation.z = -Math.cos(boss.strafeAngle) * 0.16;
+    const spd = 21 * bulletSpeedScale;
+    const dmg = 16 * damageScale * BALANCE.bossDamage;
+    const performing = this._updateSignature(boss, dt, { player: playerPos, speed: spd, damage: dmg, difficulty });
+
+    if (!boss.anchored) {
+      // Integrated rather than derived from age, so a phase change alters speed without teleporting the hull.
+      boss.strafeAngle += pace.strafe * (boss.exposedTimer > 0 ? 0.35 : 1) * moveDt;
+      const patrol = this._patrolPoint(boss);
+      if (boss.drift) {
+        boss.drift.left -= moveDt;
+        const share = THREE.MathUtils.smoothstep(boss.drift.left, 0, 1);
+        patrol.x += boss.drift.x * share;
+        patrol.z += boss.drift.z * share;
+        if (boss.drift.left <= 0) boss.drift = null;
+      }
+      boss.mesh.position.x = patrol.x;
+      boss.mesh.position.z = patrol.z;
+      boss.mesh.rotation.z = -Math.cos(boss.strafeAngle) * 0.16;
+    }
+    if (performing) return;
 
     // Surviving wing turrets fire independent flanking plasma bolts
     if (boss.turrets && boss.turrets.length > 0) {
-      const spd = 19 * bulletSpeedScale;
-      const dmg = 12 * damageScale * BALANCE.bossDamage;
+      const flankSpeed = 19 * bulletSpeedScale;
+      const flankDamage = 12 * damageScale * BALANCE.bossDamage;
       for (const t of boss.turrets) {
         if (t.dead) continue;
-        t.fireTimer -= dt * pace.cadence;
+        t.fireTimer -= dt * pace.cadence * this.rules.cadence;
         if (t.fireTimer <= 0) {
           t.fireTimer = 2.35;
           const adx = playerPos.x - t.worldPos.x;
           const adz = playerPos.z - t.worldPos.z;
           const l = Math.hypot(adx, adz) || 1;
-          this._spawnEnemyBullet(t.worldPos.clone(), (adx / l) * spd, (adz / l) * spd, 0xff8a29, dmg);
+          this._spawnEnemyBullet(t.worldPos.clone(), (adx / l) * flankSpeed, (adz / l) * flankSpeed, 0xff8a29, flankDamage);
         }
       }
     }
@@ -726,7 +842,7 @@ export class EnemyManager {
       ? (aliveTurrets >= 2 ? 1.0 : aliveTurrets === 1 ? 0.84 : 0.68)
       : 1.0;
 
-    boss.fireTimer -= dt * (boss.bossDef.attackSpeed || 1.0) * pace.cadence * turretCadence;
+    boss.fireTimer -= dt * (boss.bossDef.attackSpeed || 1.0) * pace.cadence * turretCadence * this.rules.cadence;
     if (boss.fireTimer > 0) return;
 
     const patterns = boss.bossDef.patterns || ['spread5', 'aimed_burst'];
@@ -739,8 +855,6 @@ export class EnemyManager {
     const dz = playerPos.z - origin.z;
     const baseAng = Math.atan2(dx, dz);
     const col = boss.color;
-    const spd = 21 * bulletSpeedScale;
-    const dmg = 16 * damageScale * BALANCE.bossDamage;
 
     // Final phase: every third attack is wrapped in an extra ring.
     if (phase === 2 && boss.patternIndex % 3 === 0 && pat !== 'radial_ring') {

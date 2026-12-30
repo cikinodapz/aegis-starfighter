@@ -43,6 +43,10 @@ export const SHIPS = [
       description: 'Fires a devastating Twin Hyper-Rail Beam while launching 14 homing plasma warheads and vaporizing enemy bullets.',
       duration: 4.5,
       type: 'nova_barrage'
+    },
+    passive: {
+      name: 'BREACHER HULL',
+      description: 'Ramming hurts you 65% less, keeps your combo alive and detonates a shockwave.'
     }
   },
   {
@@ -89,6 +93,10 @@ export const SHIPS = [
       description: 'Opens with a burst of Phase Invulnerability, unleashes a sweeping twin ion-lightning storm & rapid piercing beam volley across the arena.',
       duration: 5.0,
       type: 'ion_tempest'
+    },
+    passive: {
+      name: 'PHASE EDGE',
+      description: 'Grazes reach further and charge Flow and the ultimate twice as fast.'
     }
   },
   {
@@ -135,6 +143,10 @@ export const SHIPS = [
       description: 'Engages Crimson Phase Shield, fires a colossal blood-violet Singularity Beam, chains 5-target lightning arcs nonstop & launches homing warheads.',
       duration: 5.0,
       type: 'crimson_storm'
+    },
+    passive: {
+      name: 'BLOOD HARVEST',
+      description: 'Every kill repairs a sliver of hull.'
     }
   },
   {
@@ -177,6 +189,10 @@ export const SHIPS = [
       description: 'Fires a concentrated Prism Core Beam into a forward crystal node, refracting into 7 chromatic fan-beams across the arena while launching prism seeker needles.',
       duration: 5.0,
       type: 'prism_refraction'
+    },
+    passive: {
+      name: 'SLIPSTREAM',
+      description: 'Fire rate climbs with speed, up to +35% at full throttle.'
     }
   },
   {
@@ -223,6 +239,10 @@ export const SHIPS = [
       description: 'Overcharges the twin prong arc-reactor into a Tri-Beam Hyper-Rail Convergence, chains 6-target cyan synaptic lightning, fires piercing rail slugs & launches 8 cryo-arc missiles.',
       duration: 5.4,
       type: 'arc_convergence'
+    },
+    passive: {
+      name: 'SYNAPSE CHAIN',
+      description: 'Every 5th combo kill discharges an arc through 3 targets.'
     }
   },
   {
@@ -260,6 +280,10 @@ export const SHIPS = [
       description: 'Opens with a burst of Phase Invulnerability and unleashes counter-sweeping Quad Cryo-Crimson Scissor Beams with traveling shock rings, piercing cryo lances, and homing warheads.',
       duration: 5.0,
       type: 'cryo_scissor'
+    },
+    passive: {
+      name: 'VECTOR GATE',
+      description: 'Every 6 seconds, the next shot that would hit you is sent back instead.'
     }
   }
 ];

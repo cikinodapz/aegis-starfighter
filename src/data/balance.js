@@ -4,10 +4,10 @@
  */
 export const BALANCE = {
   enemyHp: 2,
-  enemyDamage: 3.2,
-  bossDamage: 1.5,
+  enemyDamage: 3.9,
+  bossDamage: 0.9,
   // Extra damage and hull per difficulty step above 1 (Sector 10 is difficulty 10; Endless keeps climbing).
-  enemyDamagePerLevel: 0.085,
+  enemyDamagePerLevel: 0.055,
   enemyHpPerLevel: 0.2,
   weaponXp: 0.3,
   // Later sectors open with a head start, so their first elite wave never meets a bare MK-I.
@@ -23,6 +23,21 @@ export const BALANCE = {
   killCredits: 0.6,
   turretHpShare: 0.05,
   bossHp: { 1: 16, 2: 14, 3: 12, 4: 10, 5: 12, 6: 12, 7: 12, 8: 12, 9: 12, 10: 12, endless: 3 },
+  // Flow State: chain grazes and kills, then the world slows down while you do not. A hit ends it and halves a charging meter.
+  flow: { graze: 14, kill: 6, turret: 10, hitLoss: 0.5, idleDelay: 3, idleDrain: 8, duration: 4, extend: 0.3, maxDuration: 9, enemyTime: 0.42, score: 2 },
+  // Rocks on the combat plane. `interval` is the average gap between them in seconds; sectors not listed stay clear.
+  asteroids: { hp: 34, ram: 16, score: 60, interval: { 2: 1.5, 4: 2.8, 6: 2, 8: 2.6, 10: 3, endless: 4 } },
+  // Boss signature moves: seconds until the first one, the gap between them, and the delay after a phase break.
+  signature: { first: 4, every: 10, afterPhase: 2.2 },
+  // One passive per ship (wording in ships.js).
+  passives: {
+    valkyrie: { ramDamage: 0.35, blastRadius: 8, blastDamage: 90 },
+    viper: { grazeReach: 1.25, grazeGain: 2 },
+    sovereign: { killRepair: 0.007 },
+    lumina: { fireRate: 0.35 },
+    aether: { killsPerArc: 5, arcTargets: 3, arcDamage: 40 },
+    noctis: { reload: 6, returnDamage: 5 }
+  },
   // Seconds a clean run takes; used for the rank's time component.
   parTime: { 1: 75, 2: 80, 3: 85, 4: 90, 5: 95, 6: 95, 7: 100, 8: 105, 9: 110, 10: 120 }
 };

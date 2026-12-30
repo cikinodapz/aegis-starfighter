@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS events (
   country TEXT DEFAULT 'XX',
   device TEXT DEFAULT 'Desktop',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  duration INTEGER DEFAULT 0
+  duration INTEGER DEFAULT 0,
+  modules TEXT DEFAULT '',
+  threat INTEGER DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
@@ -45,3 +47,17 @@ CREATE TABLE IF NOT EXISTS leaderboard (
 );
 
 CREATE INDEX IF NOT EXISTS idx_leaderboard_score ON leaderboard(score DESC);
+
+-- One row per pilot per UTC day: their best Daily Run.
+CREATE TABLE IF NOT EXISTS daily_runs (
+  day TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  score INTEGER NOT NULL,
+  wave INTEGER DEFAULT 1,
+  kills INTEGER DEFAULT 0,
+  country TEXT DEFAULT 'XX',
+  device TEXT DEFAULT 'Desktop',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (day, visitor_id)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_score ON daily_runs(day, score);

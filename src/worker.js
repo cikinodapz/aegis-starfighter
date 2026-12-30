@@ -1,4 +1,7 @@
+import { MODULES } from './data/modules.js';
 import { SHIPS, getShipById } from './data/ships.js';
+import { dayKey } from './data/daily.js';
+import { MAX_THREAT, THREAT_NAMES } from './data/threat.js';
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -33,8 +36,25 @@ const ALLOWED_EVENTS = new Set([
   'endless_start',
   'endless_boss',
   'endless_over',
-  'endless_abandon'
+  'endless_abandon',
+  'daily_start',
+  'daily_over',
+  'daily_abandon'
 ]);
+
+/** Per-module runs and clears, from rows holding a whole build ("glass_cannon arc_grazer"). */
+function tallyModules(rows) {
+  const tally = new Map(MODULES.map(({ id }) => [id, { id, runs: 0, clears: 0 }]));
+  for (const { modules, runs, clears } of rows) {
+    for (const id of modules.split(' ')) {
+      const entry = tally.get(id);
+      if (!entry) continue;
+      entry.runs += runs;
+      entry.clears += clears;
+    }
+  }
+  return [...tally.values()].filter((entry) => entry.runs > 0).sort((a, b) => b.runs - a.runs);
+}
 
 const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -188,6 +208,18 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
       <h2>HOW RUNS END</h2>
       <div id="outcome-bars" class="empty">Loading...</div>
     </div>
+    <div class="card">
+      <h2>OVERCLOCK MODULES</h2>
+      <div id="module-bars" class="empty">Loading...</div>
+    </div>
+    <div class="card">
+      <h2>THREAT LEVELS</h2>
+      <div id="threat-bars" class="empty">Loading...</div>
+    </div>
+    <div class="card">
+      <h2>DAILY RUN (LAST 7 DAYS)</h2>
+      <div id="daily-bars" class="empty">Loading...</div>
+    </div>
   </div>
 
   <div class="main-grid">
@@ -219,6 +251,8 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
 
   <script>
     const fleet = new Map(${JSON.stringify(SHIPS.map(({ id, name, codename }) => [id, { name, codename }]))});
+    const moduleNames = new Map(${JSON.stringify(MODULES.map(({ id, name }) => [id, name]))});
+    const threatNames = ${JSON.stringify(THREAT_NAMES)};
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
@@ -273,13 +307,32 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
 
         const outcomeLabels = {
           sector_clear: 'Sector cleared', game_over: 'Destroyed', run_abandon: 'Quit mid-sector',
-          endless_over: 'Endless: destroyed', endless_abandon: 'Endless: quit'
+          endless_over: 'Endless: destroyed', endless_abandon: 'Endless: quit',
+          daily_over: 'Daily Run: destroyed', daily_abandon: 'Daily Run: quit'
         };
         renderBars('outcome-bars', (d.outcomes || []).map(o => ({
           label: outcomeLabels[o.event_type] || o.event_type,
           value: o.count,
           display: o.avgDuration ? \`\${o.count} runs / avg \${Math.round(o.avgDuration)}s\` : \`\${o.count} runs\`
         })), 'gold');
+
+        renderBars('module-bars', (d.modules || []).map(m => ({
+          label: moduleNames.get(m.id) || m.id,
+          value: m.runs,
+          display: \`\${m.runs} runs / \${Math.round((m.clears / m.runs) * 100)}% cleared\`
+        })), 'green');
+
+        renderBars('threat-bars', (d.threat || []).map(t => ({
+          label: threatNames[t.threat] || 'THREAT ' + t.threat,
+          value: t.starts,
+          display: \`\${t.starts} plays / \${t.clears} clears\`
+        })), 'gold');
+
+        renderBars('daily-bars', (d.daily || []).map(day => ({
+          label: day.day,
+          value: day.pilots,
+          display: \`\${day.pilots} pilots / best \${Number(day.topScore).toLocaleString()}\`
+        })));
 
         const lbEl = document.getElementById('lb-body');
         if (!d.topRuns || d.topRuns.length === 0) {
@@ -318,8 +371,8 @@ const STATS_DASHBOARD_HTML = `<!DOCTYPE html>
           actEl.innerHTML = '<tr><td colspan="6" class="empty">Waiting for live flights...</td></tr>';
         } else {
           actEl.innerHTML = d.recentEvents.map(ev => {
-            const isEnd = ev.event_type.startsWith('endless_');
-            const cls = ev.event_type === 'sector_clear' ? 'clear' : (ev.event_type === 'game_over' || ev.event_type === 'endless_over') ? 'over' : '';
+            const isEnd = /^(endless|daily)_/.test(ev.event_type);
+            const cls = ev.event_type === 'sector_clear' ? 'clear' : (ev.event_type === 'game_over' || ev.event_type === 'endless_over' || ev.event_type === 'daily_over') ? 'over' : '';
             const secLabel = ev.sector_id ? (isEnd ? 'W' + ev.sector_id : 'S' + String(ev.sector_id).padStart(2,'0')) : '—';
             return \`
               <tr>
@@ -395,18 +448,56 @@ export default {
           const kills = Math.max(0, Math.min(99999, Math.floor(Number(body.kills) || 0)));
           const rank = sanitizeText(body.rank || '', 4);
           const duration = Math.max(0, Math.min(36000, Math.floor(Number(body.duration) || 0)));
+          const modules = sanitizeText(body.modules || '', 300);
+          const threat = Math.max(0, Math.min(MAX_THREAT, Math.floor(Number(body.threat) || 0)));
 
           await env.DB.prepare(
-            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO events (visitor_id, event_type, ship_id, sector_id, weapon_level, score, kills, rank, country, device, duration, modules, threat)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device, duration)
+            .bind(visitorId, eventType, shipId, sectorId, weaponLevel, score, kills, rank, country, device, duration, modules, threat)
             .run();
         }
 
         return json({ ok: true });
       } catch (err) {
         return json({ ok: false, error: 'Failed to track event' }, 500);
+      }
+    }
+
+    // 2b. File a Daily Run. Keeps each pilot's best and answers with how many pilots that beats today.
+    if (pathname === '/api/daily' && request.method === 'POST') {
+      try {
+        const body = await request.json();
+        const visitorId = sanitizeText(body.visitorId || '', 32);
+        const day = String(body.day || '');
+        // A run started just before midnight UTC still counts for the day it was flown.
+        if (!visitorId || ![dayKey(), dayKey(Date.now() - 86_400_000)].includes(day)) {
+          return json({ ok: false, error: 'Unknown pilot or day' }, 400);
+        }
+        const score = Math.max(0, Math.min(99999999, Math.floor(Number(body.score) || 0)));
+        const wave = Math.max(0, Math.min(999, Math.floor(Number(body.wave) || 0)));
+        const kills = Math.max(0, Math.min(99999, Math.floor(Number(body.kills) || 0)));
+        const country = sanitizeText(request.cf?.country || 'XX', 8) || 'XX';
+        const device = detectDevice(request.headers.get('user-agent') || '');
+        await env.DB.prepare(
+          `INSERT INTO daily_runs (day, visitor_id, score, wave, kills, country, device)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(day, visitor_id) DO UPDATE SET score = excluded.score, wave = excluded.wave, kills = excluded.kills
+           WHERE excluded.score > daily_runs.score`
+        )
+          .bind(day, visitorId, score, wave, kills, country, device)
+          .run();
+        const standing = await env.DB.prepare(
+          `SELECT COUNT(*) AS pilots,
+                  COALESCE(SUM(score < (SELECT score FROM daily_runs WHERE day = ? AND visitor_id = ?)), 0) AS beaten
+           FROM daily_runs WHERE day = ?`
+        )
+          .bind(day, visitorId, day)
+          .first();
+        return json({ ok: true, pilots: standing.pilots, beaten: standing.beaten });
+      } catch {
+        return json({ ok: false, error: 'Failed to file the run' }, 500);
       }
     }
 
@@ -482,16 +573,19 @@ export default {
           lbRes,
           endlessRes,
           recentRes,
-          outcomesRes
+          outcomesRes,
+          modulesRes,
+          threatRes,
+          dailyRes
         ] = await Promise.all([
           env.DB.prepare(
             'SELECT COUNT(*) AS totalViews, COUNT(DISTINCT visitor_id) AS uniqueVisitors FROM visits'
           ).first(),
           env.DB.prepare(
             `SELECT
-               SUM(CASE WHEN event_type IN ('game_start', 'endless_start') THEN 1 ELSE 0 END) AS missionsStarted,
+               SUM(CASE WHEN event_type IN ('game_start', 'endless_start', 'daily_start') THEN 1 ELSE 0 END) AS missionsStarted,
                SUM(CASE WHEN event_type = 'sector_clear' THEN 1 ELSE 0 END) AS sectorsCleared,
-               SUM(CASE WHEN event_type IN ('sector_clear', 'game_over', 'endless_over') THEN kills ELSE 0 END) AS totalKills
+               SUM(CASE WHEN event_type IN ('sector_clear', 'game_over', 'endless_over', 'daily_over') THEN kills ELSE 0 END) AS totalKills
              FROM events`
           ).first(),
           env.DB.prepare(
@@ -500,7 +594,7 @@ export default {
           env.DB.prepare(
             `SELECT ship_id, COUNT(*) AS plays
              FROM events
-             WHERE event_type IN ('game_start', 'endless_start') AND ship_id != ''
+             WHERE event_type IN ('game_start', 'endless_start', 'daily_start') AND ship_id != ''
              GROUP BY ship_id
              ORDER BY plays DESC`
           ).all(),
@@ -550,9 +644,27 @@ export default {
           env.DB.prepare(
             `SELECT event_type, COUNT(*) AS count, AVG(NULLIF(duration, 0)) AS avgDuration
              FROM events
-             WHERE event_type IN ('sector_clear', 'game_over', 'run_abandon', 'endless_over', 'endless_abandon')
+             WHERE event_type IN ('sector_clear', 'game_over', 'run_abandon', 'endless_over', 'endless_abandon', 'daily_over', 'daily_abandon')
              GROUP BY event_type
              ORDER BY count DESC`
+          ).all(),
+          env.DB.prepare(
+            `SELECT modules, COUNT(*) AS runs, SUM(CASE WHEN event_type = 'sector_clear' THEN 1 ELSE 0 END) AS clears
+             FROM events
+             WHERE modules != '' AND event_type IN ('sector_clear', 'game_over', 'run_abandon')
+             GROUP BY modules`
+          ).all(),
+          env.DB.prepare(
+            `SELECT threat,
+               SUM(CASE WHEN event_type = 'game_start' THEN 1 ELSE 0 END) AS starts,
+               SUM(CASE WHEN event_type = 'sector_clear' THEN 1 ELSE 0 END) AS clears
+             FROM events
+             WHERE threat > 0 AND event_type IN ('game_start', 'sector_clear')
+             GROUP BY threat
+             ORDER BY threat ASC`
+          ).all(),
+          env.DB.prepare(
+            'SELECT day, COUNT(*) AS pilots, MAX(score) AS topScore FROM daily_runs GROUP BY day ORDER BY day DESC LIMIT 7'
           ).all()
         ]);
 
@@ -573,7 +685,10 @@ export default {
           topRuns: lbRes.results || [],
           endlessTop: endlessRes.results || [],
           recentEvents: recentRes.results || [],
-          outcomes: outcomesRes.results || []
+          outcomes: outcomesRes.results || [],
+          modules: tallyModules(modulesRes.results || []),
+          threat: threatRes.results || [],
+          daily: dailyRes.results || []
         });
       } catch (err) {
         return json({ ok: false, error: 'Failed to load analytics' }, 500);

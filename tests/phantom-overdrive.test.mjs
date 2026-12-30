@@ -66,7 +66,7 @@ test('the two-second slow scales movement without slowing ordinary enemy firing'
   const enemies = new EnemyManager(new Scene(), {}, {});
   const slowed = enemy(0, -15, { phantomSlow: 2 });
   const normal = enemy(0, -15);
-  const boss = enemy(3, -39, { isBoss: true, phantomSlow: 2, hp: 100, maxHp: 100, targetZ: 20 });
+  const boss = enemy(3, -39, { isBoss: true, arriving: true, phantomSlow: 2, hp: 100, maxHp: 100, targetZ: 20 });
   enemies.enemies.push(slowed, normal, boss);
   const player = new Vector3(0, 0, 25);
   enemies.update(1, player, 1);

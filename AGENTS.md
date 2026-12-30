@@ -31,25 +31,30 @@ description: Always-on project context, architecture, gotchas, and deployment gu
   - `npm run build` → runs `scripts/build.mjs` (outputs `dist/bundle.js`, `dist/bundle.css`, `dist/index.html`, `dist/assets/`).
   - `npm run deploy` → builds `dist/` and runs `npx wrangler deploy`.
 - **If `schema.sql` is modified:** Run `npx wrangler d1 execute aegis-starfigter-db --remote --file=schema.sql` before deploying.
-- `npm test` runs the unit tests. `npm run sim` plays every sector with bots in about 30 seconds; run it after touching `src/data/balance.js`, waves, bosses or weapons. Targets: 15-25% of `average` bot runs lost over 160 runs (`--runs 16 --bots average`), Sector 1 close to 0%.
+- `npm test` runs the unit tests. `npm run sim` plays every sector with bots in about 30 seconds; run it after touching `src/data/balance.js`, `src/data/modules.js`, waves, bosses or weapons. Targets: 15-25% of `average` bot runs lost over 160 runs (`--runs 16 --bots average`), Sector 1 close to 0%.
 - **Existing D1 databases:** `CREATE TABLE IF NOT EXISTS` never adds columns. Run new files in `migrations/` once with `npx wrangler d1 execute aegis-starfigter-db --remote --file=migrations/<file>.sql` **before** deploying the worker that uses them.
 - **End-of-task checklist for feature updates:** `npm run build` → verify in headless Chrome (no JS errors, check mobile if UI changed) → `npx wrangler deploy` → `git add . && git commit ... && git push origin main`.
 
 ## 4. Codebase Architecture
 - `index.html`: Shell, Open Graph meta tags, Title Preview, Hangar, 10-Sector Map, Settings, HUD, Pause, Result modals.
 - `src/main.js`: Bootstraps `Storage`, `SoundEngine`, `GameEngine`, `UIManager`, and silent `Telemetry`. Any unlocked `?ship=<id>` can be previewed.
-- `src/worker.js`: Cloudflare Worker handling `/stats` (live analytics HTML dashboard), `POST /api/track`, `GET /api/analytics`, and `env.ASSETS.fetch(request)`.
+- `src/worker.js`: Cloudflare Worker handling `/stats` (live analytics HTML dashboard), `POST /api/track`, `POST /api/daily` (files a Daily Run and returns the pilot's standing), `GET /api/analytics`, and `env.ASSETS.fetch(request)`.
 - `src/data/`:
   - `ships.js`: Ship stats, colors, weapon styles, and Ultimates.
   - `levels.js`: 10 escalating sectors (`Orbital Outpost` → `Omega Citadel`), themes, wave formations, and 10 Sector Boss configs.
-  - `balance.js`: every difficulty knob (HP, damage, XP, ult charge, boss HP per sector, par times) plus the rank formula.
+  - `modules.js`: the 16 Overclock modules, draft timing, and `loadoutStats()`, the only place module numbers live (card text reads it too).
+  - `threat.js`: Threat Levels I-V for cleared sectors (rules stack), what unlocks them, and where the "next" button leads.
+  - `daily.js`: the seeded Daily Run, the three daily contracts and the standing text. Days roll over at 00:00 UTC. No streaks: a missed day costs nothing.
+  - `balance.js`: Flow State, ship passives and every difficulty knob (HP, damage, XP, ult charge, boss HP per sector, par times) plus the rank formula.
   - `upgrades.js`: 8-tier in-run weapon evolution (`MK-I` → `MK-VIII OMEGA ARSENAL`) + 5 permanent Hangar upgrades.
 - `src/game/`:
   - `ShipBuilder.js`: Procedural 3D meshes (`buildValkyrieMesh`, `buildViperMesh`, `buildEnemyMesh`, `buildBossMesh` with 5 boss archetypes, `buildPickupMesh`, `buildAsteroidMesh`) + cached canvas brushed-armor textures.
   - `WeaponSystem.js`: Primary spread, side cannons, AoE homing missiles, piercing railguns, 3D chain-lightning Tesla arcs, cluster shrapnel bombs, autonomous wing drones, and ship Ultimates.
   - `EnemyManager.js`: 9 enemy types, wave formations, multi-phase Boss AI (immune on arrival, phases at 66% and 33% HP), and hit-flash handling.
+  - `BossSignatures.js`: one scripted move per boss archetype (generator functions, `yield seconds`). The boss takes half damage during it and 1.5x for 2.4 s after.
+  - `AsteroidField.js`: rocks on the combat plane that block everyone's fire. The asteroids in `VFXManager.js` are scenery and never collide.
   - `VFXManager.js`: Scrolling starfield, nebula sprites, asteroids, explosion particles, shockwaves, Tesla 3D lightning lines, camera shake.
-  - `GameEngine.js`: Three.js loop (`preview` | `hangar` | `playing` | `paused` | `victory` | `gameover`), portrait FOV & touch offset, collisions, pickups (`weapon`, `missile_pod`, `tesla_coil`, `nova_bomb`, `shield`, `heal`, `ult`, `overdrive`).
+  - `GameEngine.js`: Three.js loop (`preview` | `hangar` | `playing` | `paused` | `draft` | `victory` | `gameover`), portrait FOV & touch offset, collisions, pickups (`weapon`, `missile_pod`, `tesla_coil`, `nova_bomb`, `shield`, `heal`, `ult`, `overdrive`).
   - `InputManager.js`: Keyboard, mouse, and multi-touch (`activeTouchId` tracking).
   - `Storage.js` & `Telemetry.js`: `localStorage` save state and beacon/fetch telemetry.
 - `src/audio/SoundEngine.js`: Zero-asset Web Audio API synth with `DynamicsCompressorNode`, layered SFX, combo-scaling kill chimes, and adaptive BGM (`menu` / `combat` / `boss`).
@@ -62,3 +67,8 @@ description: Always-on project context, architecture, gotchas, and deployment gu
 4. **Instanced fire & pooled hulls:** Bolts, enemy bullets, particles and rings have no `Mesh`; `bullet.mesh` is a plain `{ position, rotation }` drawn by `syncVisuals()`. Regular enemies and pickups come from `MeshPool.js`, so release them instead of disposing. Only boss hulls are disposed.
 5. **Hostile fire is always warm:** `threatColor()` in `EnemyManager.js` remaps cool colours, so enemy bullets never look like the player's.
 6. **Every exit banks the run:** Anything that leaves a run early must call `abandonRun()` in `main.js`; a hidden tab parks the run in `saveData.pendingRun`.
+7. **A draft is part of the run:** check `engine.inRun`, not `mode === 'playing' || 'paused'`, whenever code asks "is a run in progress?".
+8. **Never kill or clear inside the bullet loops:** chain effects go through `_queueBlast()` or `pendingArcs` and resolve after `_handleCollisions()`. Clearing bullets mid-loop crashes it.
+9. **Flow slows the enemy clock only:** pass `enemyDt` to anything hostile (enemies, waves) and `dt` to the player.
+10. **Boss hull movement has one owner:** while `boss.anchored` is set the signature move drives the hull; `_endSignature()` hands it back to the patrol. `boss.arriving` is the only sign that a boss is still flying in, never its z position.
+11. **Daily Run randomness is named:** anything that decides waves, bosses or module offers must go through `engine._randomFor(label)`, or pilots stop flying the same run.

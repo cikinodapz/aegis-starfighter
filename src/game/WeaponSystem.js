@@ -5,6 +5,7 @@ import { PhantomOverdrive } from './PhantomOverdrive.js';
 import { PhantomVFX } from './PhantomVFX.js';
 import { ShipUltVFX } from './ShipUltVFX.js';
 import { BALANCE } from '../data/balance.js';
+import { loadoutStats } from '../data/modules.js';
 import { InstancedBatch, glowMaterial, softGlowTexture } from './InstancedBatch.js';
 import { RETURN_COLOR, VECTOR_REVERSAL, VectorReversal, vectorInterceptTime } from './VectorReversal.js';
 
@@ -42,6 +43,9 @@ export class WeaponSystem {
 
     this.weaponXp = 0;
     this.currentTier = WEAPON_TIERS[0];
+
+    this.loadout = loadoutStats();
+    this.tempo = 1; // Extra primary fire rate from the ship's passive.
 
     this.ultActive = false;
     this.ultTimer = 0;
@@ -142,6 +146,8 @@ export class WeaponSystem {
     this.overdriveTimer = 0;
     this.bonusMissiles = 0;
     this.bonusRockets = 0;
+    this.loadout = loadoutStats();
+    this.tempo = 1;
     this.ultActive = false;
     this.ultTimer = 0;
     this.ultType = shipDef.ultimate.type;
@@ -208,6 +214,49 @@ export class WeaponSystem {
   triggerTeslaStorm(playerPos, enemies, permanentDamageMult = 1.0) {
     const dmg = 58 * this.shipDef.stats.damage * this.currentTier.damageMult * permanentDamageMult;
     return this._fireChainTesla(playerPos, enemies, 6, dmg);
+  }
+
+  /** A single arc from the ship, scaled like every other weapon. Returns the hits for the engine to apply. */
+  dischargeArc(playerPos, enemies, targets, damage, permanentDamageMult, color) {
+    const scale = this.shipDef.stats.damage * this.currentTier.damageMult * permanentDamageMult;
+    return this._fireChainTesla(playerPos, enemies, targets, damage * scale, color);
+  }
+
+  /** Split Warheads: homing shards that go for whatever is closest to the impact. */
+  spawnFragments(origin, damage) {
+    const count = this.loadout.fragments;
+    for (let i = 0; i < count; i++) {
+      const angle = ((i + 0.5) / count - 0.5) * 2.4;
+      const shard = this._spawnBullet(origin, Math.sin(angle) * 40, -Math.cos(angle) * 40, damage * this.loadout.fragmentDamage, 0xffb347);
+      Object.assign(shard, { kind: 'missile', fragment: true, speed: 44, life: 1.3, bounces: 0 });
+    }
+  }
+
+  /** Ricochet Rounds: turns a spent bolt toward the nearest hull it has not hit yet. */
+  ricochet(bullet, enemies) {
+    if (!bullet.bounces) return false;
+    let best = null;
+    let bestDist = 17 * 17;
+    for (const e of enemies) {
+      if (e.dead || bullet.hitIds.has(e.id)) continue;
+      const dist = e.mesh.position.distanceToSquared(bullet.mesh.position);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = e;
+      }
+    }
+    if (!best) return false;
+    const speed = Math.hypot(bullet.vx, bullet.vz);
+    const dx = best.mesh.position.x - bullet.mesh.position.x;
+    const dz = best.mesh.position.z - bullet.mesh.position.z;
+    const len = Math.hypot(dx, dz) || 1;
+    bullet.vx = (dx / len) * speed;
+    bullet.vz = (dz / len) * speed;
+    bullet.mesh.rotation.y = Math.atan2(-bullet.vx, -bullet.vz);
+    bullet.damage *= this.loadout.bounceDamage;
+    bullet.life = 0.6;
+    bullet.bounces--;
+    return true;
   }
 
   /**
@@ -290,6 +339,10 @@ export class WeaponSystem {
     }
   }
 
+  get ultDuration() {
+    return this.shipDef.ultimate.duration * this.loadout.ultDuration;
+  }
+
   get beamUltimateActive() {
     return this.ultActive && !this.phantomOverdrive && !this.vectorReversal;
   }
@@ -298,7 +351,7 @@ export class WeaponSystem {
     if (this.ultActive) return;
     this.clearUltBeams();
     this.ultActive = true;
-    this.ultTimer = this.shipDef.ultimate.duration;
+    this.ultTimer = this.ultDuration;
     this.ultTickTimer = 0;
     if (this.ultType === 'phantom_overdrive') {
       const mobile = PhantomVFX.isMobile();
@@ -324,7 +377,7 @@ export class WeaponSystem {
     this.shipUltVfx = new ShipUltVFX(
       this.scene,
       this.ultType,
-      this.shipDef.ultimate.duration,
+      this.ultDuration,
       playerPos,
       quality
     );
@@ -416,7 +469,7 @@ export class WeaponSystem {
   }
 
   _syncDrones(playerPos, elapsed) {
-    const needed = this.currentTier.droneCount || 0;
+    const needed = (this.currentTier.droneCount || 0) + this.loadout.drones;
     while (this.drones.length < needed) {
       const mesh = buildWingDroneMesh(this.shipDef.colors.accentGlow);
       this.scene.add(mesh);
@@ -428,9 +481,10 @@ export class WeaponSystem {
     }
 
     for (let i = 0; i < this.drones.length; i++) {
-      const side = i === 0 ? -1 : 1;
-      const targetX = playerPos.x + side * 3.15 + Math.sin(elapsed * 4 + i * Math.PI) * 0.25;
-      const targetZ = playerPos.z + 0.4 + Math.cos(elapsed * 4 + i * Math.PI) * 0.35;
+      const side = i % 2 === 0 ? -1 : 1;
+      const row = Math.floor(i / 2);
+      const targetX = playerPos.x + side * (3.15 + row * 1.35) + Math.sin(elapsed * 4 + i * Math.PI) * 0.25;
+      const targetZ = playerPos.z + 0.4 + row * 1.5 + Math.cos(elapsed * 4 + i * Math.PI) * 0.35;
       this.drones[i].position.lerp(new THREE.Vector3(targetX, 0.3, targetZ), 0.18);
       this.drones[i].rotation.y += 0.08;
     }
@@ -453,6 +507,7 @@ export class WeaponSystem {
       hitIds: new Set(),
       kind: style === 'rail' || style === 'reversal' ? style : 'bolt',
       splashRadius: 0,
+      bounces: piercing || style === 'reversal' ? 0 : this.loadout.bounces,
       life: 2.2,
       style: style in BOLT_LOOK ? style : 'bolt',
       size: 1 + (this.currentTier.level - 1) * 0.07,
@@ -590,7 +645,7 @@ export class WeaponSystem {
     this._syncDrones(playerPos, elapsed);
 
     const baseDmg = 18 * this.shipDef.stats.damage * tier.damageMult * permanentDamageMult;
-    const fireRateMult = this.shipDef.stats.fireRate * overdriveMult;
+    const fireRateMult = this.shipDef.stats.fireRate * overdriveMult * this.loadout.fireRate * this.tempo;
 
     this.fireTimer -= dt;
     this.missileTimer -= dt;
@@ -742,10 +797,10 @@ export class WeaponSystem {
 
       // 7. Heavy Thermobaric Nova Rocket (Slow heavy reload! Unlocked at MK-III+ or via Rocket Pod pickup)
       const baseRocketInterval =
-        tier.rocketInterval > 0 ? tier.rocketInterval : this.bonusRockets > 0 ? 6.8 : 0;
+        tier.rocketInterval > 0 ? tier.rocketInterval : this.bonusRockets > 0 || this.loadout.rockets ? 6.8 : 0;
       if (baseRocketInterval > 0 && this.rocketTimer <= 0) {
         const cdBonus = Math.max(0.68, 1 - Math.max(0, this.bonusRockets - 1) * 0.14);
-        this.rocketTimer = (baseRocketInterval * cdBonus) / overdriveMult;
+        this.rocketTimer = (baseRocketInterval * cdBonus * this.loadout.rocketReload) / overdriveMult;
         this._spawnHeavyRocket(playerPos, 0, permanentDamageMult);
         if (this.bonusRockets >= 2) {
           this._spawnHeavyRocket(new THREE.Vector3(playerPos.x - 1.5, 0, playerPos.z + 0.4), -3.2, permanentDamageMult);

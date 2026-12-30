@@ -61,6 +61,7 @@ export class SoundEngine {
     this.lastHitTime = 0;
     this.lastPlayed = new Map();
     this.critical = false;
+    this.flow = false;
     this.phantomCue = null;
     this.settings = {
       masterVolume: 0.75,
@@ -120,7 +121,7 @@ export class SoundEngine {
   }
 
   _bgmLevel() {
-    return this.settings.bgmVolume * 0.34 * (this.critical ? 0.3 : 1);
+    return this.settings.bgmVolume * 0.34 * (this.critical ? 0.3 : this.flow ? 1.35 : 1);
   }
 
   /** Ducks the music while the hull is failing, so the heartbeat is what you hear. */
@@ -128,6 +129,38 @@ export class SoundEngine {
     if (this.critical === critical) return;
     this.critical = critical;
     if (this.ctx) this.bgmGain.gain.setTargetAtTime(this._bgmLevel(), this.ctx.currentTime, critical ? 0.12 : 0.5);
+  }
+
+  /** Flow opens the music up: louder, plus a bright octave on every step (see startBGM). */
+  setFlow(flow) {
+    if (this.flow === flow) return;
+    this.flow = flow;
+    if (!this.ctx) return;
+    this.bgmGain.gain.setTargetAtTime(this._bgmLevel(), this.ctx.currentTime, 0.1);
+    this._sweep(flow ? 180 : 1400, flow ? 1700 : 220, flow ? 0.42 : 0.3, 0.13);
+  }
+
+  /** Two-note chime under a falling sweep: time stops, pick something. */
+  playDraft() {
+    this._sweep(900, 160, 0.4, 0.12);
+    this.playPickup(false);
+  }
+
+  _sweep(from, to, duration, peak) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(from, now);
+    osc.frequency.exponentialRampToValueAtTime(to, now + duration);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + duration * 0.4);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
   }
 
   playHeartbeat() {
@@ -254,6 +287,20 @@ export class SoundEngine {
         gain2.connect(this.bgmGain);
         osc2.start(now);
         osc2.stop(now + 0.24);
+      }
+
+      if (this.flow && mode !== 'menu') {
+        const notes = mode === 'boss' ? arpBoss : arpCombat;
+        const lead = this.ctx.createOscillator();
+        const lg = this.ctx.createGain();
+        lead.type = 'square';
+        lead.frequency.setValueAtTime(notes[(step * 3) % notes.length] * 4, now);
+        lg.gain.setValueAtTime(0.045, now);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        lead.connect(lg);
+        lg.connect(this.bgmGain);
+        lead.start(now);
+        lead.stop(now + 0.14);
       }
 
       // Punchy combat drums (kick + crisp snare + hi-hat)

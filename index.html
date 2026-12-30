@@ -54,6 +54,11 @@
                 <span id="endless-best-sub" class="btn-sub">INFINITE ABYSS</span>
               </button>
 
+              <button id="btn-daily" class="btn btn-daily">
+                <span class="btn-label">DAILY OPS</span>
+                <span id="daily-sub" class="btn-sub">0 / 3 CONTRACTS</span>
+              </button>
+
               <button id="btn-hangar" class="btn btn-secondary">
                 <span class="btn-label">HANGAR &amp; UPGRADES</span>
                 <span id="hangar-credits-sub" class="btn-sub">150 CR</span>
@@ -140,6 +145,39 @@
         </div>
       </section>
 
+      <!-- DAILY OPS: shared run + three contracts -->
+      <section id="screen-daily" class="screen">
+        <div class="panel-topbar">
+          <div>
+            <div id="daily-reset" class="topbar-kicker">NEW OPS IN 0H 0M</div>
+            <h2 class="topbar-title">DAILY OPS</h2>
+          </div>
+          <div class="topbar-right">
+            <div class="credits-pill">CREDITS: <strong id="daily-credits">0</strong> CR</div>
+            <button id="btn-daily-back" class="btn btn-ghost btn-sm">← MENU</button>
+          </div>
+        </div>
+        <div class="daily-body">
+          <div class="daily-card">
+            <h3>DAILY RUN</h3>
+            <p class="daily-lead">One ship, one loadout, the same waves for every pilot. Fly it as often as you like. Your best score counts.</p>
+            <div id="daily-ship" class="preview-mini-card"></div>
+            <div id="daily-build" class="build-strip"></div>
+            <div class="detail-meta">
+              <div><span>Your best today</span><strong id="daily-best">NOT FLOWN YET</strong></div>
+              <div id="daily-standing" class="daily-standing hidden"></div>
+            </div>
+            <button id="btn-daily-launch" class="btn btn-primary btn-full">LAUNCH DAILY RUN →</button>
+          </div>
+          <div class="daily-card">
+            <h3>CONTRACTS</h3>
+            <p class="daily-lead">Progress counts in every mode.</p>
+            <div id="daily-contracts" class="contract-list"></div>
+            <div id="daily-bonus" class="daily-bonus"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- SETTINGS MODAL -->
       <section id="screen-settings" class="screen modal-backdrop">
         <div class="modal-card">
@@ -205,6 +243,7 @@
       <!-- IN-GAME HUD -->
       <section id="screen-hud" class="screen hud-layer">
         <div id="hud-critical" class="hud-critical" aria-hidden="true"></div>
+        <div class="hud-flow-glow" aria-hidden="true"></div>
         <div class="hud-top">
           <div class="hud-vitals">
             <div class="hud-sector-tag">
@@ -218,6 +257,10 @@
             <div class="bar-group">
               <div class="bar-label"><span>SHIELD</span><span id="hud-shield-text">75 / 75</span></div>
               <div class="bar-track"><div id="hud-shield-fill" class="bar-fill shield"></div></div>
+            </div>
+            <div class="bar-group flow-group">
+              <div class="bar-label"><span>FLOW</span><span id="hud-flow-text">0%</span></div>
+              <div class="bar-track"><div id="hud-flow-fill" class="bar-fill flow"></div></div>
             </div>
           </div>
 
@@ -287,11 +330,22 @@
         </div>
       </section>
 
+      <!-- OVERCLOCK DRAFT (pick 1 of 3 mid-run) -->
+      <section id="screen-draft" class="screen draft-layer" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+        <div class="draft-head">
+          <h2 id="draft-title">OVERCLOCK DRAFT</h2>
+          <p id="draft-sub">CLICK OR PRESS 1 / 2 / 3</p>
+        </div>
+        <div id="draft-cards" class="draft-cards"></div>
+        <div id="draft-build" class="build-strip hidden"></div>
+      </section>
+
       <!-- PAUSE OVERLAY -->
       <section id="screen-pause" class="screen modal-backdrop">
         <div class="modal-card compact">
           <h2>MISSION PAUSED</h2>
           <p class="modal-sub">Tactical systems standing by.</p>
+          <div id="pause-build" class="build-strip hidden"></div>
           <div class="menu-stack">
             <button id="btn-pause-resume" class="btn btn-primary">RESUME FLIGHT</button>
             <button id="btn-pause-restart" class="btn btn-secondary">RESTART SECTOR</button>
@@ -316,6 +370,10 @@
             <div class="r-stat"><span>BEST COMBO</span><strong id="res-combo">0</strong></div>
             <div class="r-stat"><span>CREDITS EARNED</span><strong id="res-credits" class="gold">+0 CR</strong></div>
           </div>
+
+          <div id="result-progress" class="result-progress hidden"></div>
+
+          <div id="result-build" class="build-strip hidden"></div>
 
           <div id="result-upgrade" class="result-upgrade">
             <div class="bar-label"><span id="res-upgrade-name">NEXT UPGRADE</span><span id="res-upgrade-gap">0 CR</span></div>

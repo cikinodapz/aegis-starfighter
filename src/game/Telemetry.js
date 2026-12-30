@@ -57,6 +57,22 @@ export class Telemetry {
     }
   }
 
+  /** Files a Daily Run and resolves to { pilots, beaten }, or null when offline. No form, no name. */
+  static async submitDaily(run) {
+    try {
+      const res = await fetch('/api/daily', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId: this.visitorId, ...run }),
+        keepalive: true
+      });
+      const { ok, pilots, beaten } = await res.json();
+      return ok ? { pilots, beaten } : null;
+    } catch {
+      return null;
+    }
+  }
+
   static async fetchLeaderboard(limit = 20) {
     try {
       const res = await fetch(`/api/leaderboard?limit=${limit}`);

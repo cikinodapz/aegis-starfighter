@@ -12,6 +12,8 @@ const DEFAULT_SAVE = {
   bestEndlessWave: 0,
   sectorBestScores: {},
   sectorBestRanks: {},
+  sectorThreat: {},
+  daily: null,
   pendingRun: null,
   upgrades: {
     hull: 0,
@@ -54,6 +56,9 @@ export class Storage {
         },
         sectorBestRanks: {
           ...(parsed.sectorBestRanks || {})
+        },
+        sectorThreat: {
+          ...(parsed.sectorThreat || {})
         },
         completedSectors: Array.isArray(parsed.completedSectors) ? parsed.completedSectors : []
       };

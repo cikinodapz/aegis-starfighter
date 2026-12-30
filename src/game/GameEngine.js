@@ -4,7 +4,12 @@ import { SectorEnvironmentManager } from './environment/SectorEnvironmentManager
 import { getShipById } from '../data/ships.js';
 import { getSectorById, SECTORS, ENDLESS_THEME, generateEndlessWave, getEndlessBoss } from '../data/levels.js';
 import { BALANCE, BOSS_PHASES, rankRun } from '../data/balance.js';
+import { DRAFT, draftModules, getModule, loadoutStats } from '../data/modules.js';
+import { randomFrom } from '../data/daily.js';
+import { threatStats } from '../data/threat.js';
 import { buildPlayerShipMesh } from './ShipBuilder.js';
+import { AsteroidField } from './AsteroidField.js';
+import { EXPOSED_DAMAGE } from './BossSignatures.js';
 import { enemyMeshes, pickupMeshes } from './MeshPool.js';
 import { VFXManager } from './VFXManager.js';
 import { WeaponSystem } from './WeaponSystem.js';
@@ -23,6 +28,8 @@ const BOSS_KILL_SLOWMO = 0.95;
 const DEATH_SLOWMO = 0.8;
 const COMBO_WINDOW = 3.8;
 const CRITICAL_HULL = 0.3;
+const DRAFT_SLOWDOWN = 0.35;
+const DRAFT_RAMP = 0.8;
 
 export class GameEngine {
   constructor(canvas, sound, callbacks = {}) {
@@ -30,7 +37,7 @@ export class GameEngine {
     this.sound = sound;
     this.callbacks = callbacks;
 
-    this.mode = 'preview'; // 'preview' | 'hangar' | 'playing' | 'paused' | 'victory' | 'gameover'
+    this.mode = 'preview'; // 'preview' | 'hangar' | 'playing' | 'paused' | 'draft' | 'victory' | 'gameover'
     this.elapsed = 0;
     this.lastFrameTime = performance.now();
     this.hudEmitTimer = 0;
@@ -84,6 +91,8 @@ export class GameEngine {
     this.sectorEnvironment = new SectorEnvironmentManager(this.scene);
     this.weapons = new WeaponSystem(this.scene, this.sound, this.vfx);
     this.enemies = new EnemyManager(this.scene, this.sound, this.vfx);
+    this.enemies.onSignature = (stage, boss) => this._onBossSignature(stage, boss);
+    this.asteroids = new AsteroidField(this.scene, this.vfx);
     this.input = new InputManager(this.canvas);
     this.input.cameraCallback = () => this.callbacks.onToggleCamera?.();
     this.input.pauseCallback = () => {
@@ -129,6 +138,8 @@ export class GameEngine {
     this.heartbeatTimer = 0;
     this.grazeTextTimer = 0;
     this.dmgTextTimer = 0;
+    this._resetLoadout();
+    this._setTerms();
 
     // Sector wave controller
     this.currentSector = getSectorById(1);
@@ -201,13 +212,18 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.mode === 'hangar') this.hangarViewWidth = this.hangarViewport.clientWidth;
-    if (this.mode === 'playing' || this.mode === 'paused') this._updateCombatCamera(0, true);
+    if (this.inRun) this._updateCombatCamera(0, true);
     this._refreshEnvironmentQuality();
+  }
+
+  /** A run is in progress, whether or not time is moving. */
+  get inRun() {
+    return this.mode === 'playing' || this.mode === 'paused' || this.mode === 'draft';
   }
 
   /** Builds enemy hulls, textures and shaders one type at a time on the title screen, not mid-dogfight. */
   prewarm(types = [...ENEMY_TYPES]) {
-    if (this.mode === 'playing') return;
+    if (this.inRun) return;
     if (types.length === 0) {
       // Bolts, sparks and hostile fire draw nothing yet, so their shaders would otherwise compile on the first shot.
       this.renderer.compile(this.scene, this.camera);
@@ -263,7 +279,7 @@ export class GameEngine {
     if (this.cameraMode === next) return;
     this.cameraMode = next;
     if (this.input.pointerActive) this._anchorCameraDrag(this.input.pointerNdcX, this.input.pointerNdcY);
-    if (this.mode === 'playing' || this.mode === 'paused') this._updateCombatCamera(0, true);
+    if (this.inRun) this._updateCombatCamera(0, true);
   }
 
   _anchorCameraDrag(ndcX, ndcY) {
@@ -372,6 +388,7 @@ export class GameEngine {
 
   enterPreview(shipId, sectorId = 1) {
     this._clearSectorEnvironment();
+    this.asteroids.reset();
     this.mode = 'preview';
     this.enemies.clearAll();
     this._clearPickups();
@@ -387,6 +404,7 @@ export class GameEngine {
 
   enterHangar(shipId) {
     this._clearSectorEnvironment();
+    this.asteroids.reset();
     this.mode = 'hangar';
     this.hangarViewWidth = this.hangarViewport.clientWidth;
     this.enemies.clearAll();
@@ -400,8 +418,9 @@ export class GameEngine {
     this.sound.setBGMMode('menu');
   }
 
-  startSector(sectorId, saveData, { cinematicEnvironment = false } = {}) {
+  startSector(sectorId, saveData, { cinematicEnvironment = false, threat = 0 } = {}) {
     this._resetRunState(saveData);
+    this._setTerms(threat);
     this.isEndless = false;
     this.currentSector = getSectorById(sectorId);
     this.currentDifficulty = this.currentSector.difficulty;
@@ -413,6 +432,8 @@ export class GameEngine {
 
     this.waveIndex = 0;
     this.waveTimer = this.currentSector.waves[0]?.delay || 1.2;
+    this.asteroids.reset(BALANCE.asteroids.interval[this.currentSector.id]);
+    this.draftWaves = DRAFT.campaign.map((share) => Math.ceil(this.currentSector.waves.length * share));
     this._updateSectorEnvironment(0);
 
     this.mode = 'playing';
@@ -422,8 +443,10 @@ export class GameEngine {
     this._emitHud(true);
   }
 
-  startEndless(saveData) {
+  /** `daily` ({ day, modules }) seeds waves, bosses and module offers, so every pilot flies the same run. */
+  startEndless(saveData, { daily = null } = {}) {
     this._resetRunState(saveData);
+    this._setTerms(0, daily);
     this.isEndless = true;
     this.endlessWave = 0;
     this.endlessBossCycle = 0;
@@ -433,7 +456,7 @@ export class GameEngine {
     this.weapons.reset(this.shipDef, BALANCE.startXp.endless);
     this.currentSector = {
       id: 0,
-      name: 'INFINITE ABYSS',
+      name: daily ? 'DAILY RUN' : 'INFINITE ABYSS',
       subtitle: 'Endless Survival // Tier 1',
       difficulty: 3.5,
       rewardCredits: 180,
@@ -445,6 +468,9 @@ export class GameEngine {
 
     this.waveIndex = 0;
     this.waveTimer = 1.0;
+    this.draftWaves = [DRAFT.endlessEvery];
+    this.asteroids.reset(BALANCE.asteroids.interval.endless);
+    for (const id of daily?.modules ?? []) this.installModule(id);
 
     this.mode = 'playing';
     this._updateCombatCamera(0, true);
@@ -467,9 +493,11 @@ export class GameEngine {
 
     this.shipDef = getShipById(saveData.selectedShipId);
     const up = saveData.upgrades || {};
-    this.maxHp = this.shipDef.stats.hp + (up.hull || 0) * 20;
+    this.baseHull = this.shipDef.stats.hp + (up.hull || 0) * 20;
+    this.baseShield = this.shipDef.stats.shield + (up.shield || 0) * 18;
+    this.maxHp = this.baseHull;
     this.hp = this.maxHp;
-    this.maxShield = this.shipDef.stats.shield + (up.shield || 0) * 18;
+    this.maxShield = this.baseShield;
     this.shield = this.maxShield;
     this.shieldRegenDelay = 0;
     this.invulnTimer = 1.5;
@@ -479,6 +507,7 @@ export class GameEngine {
     this.ultChargeMult = this.shipDef.stats.ultChargeRate * (1 + (up.reactor || 0) * 0.14);
 
     this.weapons.reset(this.shipDef, 0);
+    this._resetLoadout();
 
     this.playerPos.set(0, 0, 10.5);
     this.playerVel.set(0, 0, 0);
@@ -503,12 +532,90 @@ export class GameEngine {
     this.heartbeatTimer = 0;
     this._lastWaveHadBoss = false;
     this.sound.setCritical(false);
+    this.sound.setFlow(false);
     this.grazeTextTimer = 0;
     this.dmgTextTimer = 0;
 
     this.bossWarningTimer = 0;
     this.bossSpawned = false;
     this.victoryDelayTimer = 0;
+  }
+
+  /** The conditions of this run: its Threat Level, and the day whose seed it follows. */
+  _setTerms(threat = 0, daily = null) {
+    this.threat = threatStats(threat);
+    this.enemies.rules = this.threat;
+    this.daily = daily;
+  }
+
+  /** Random stream for one decision. Named rather than shared, so play style cannot shift what comes later in a Daily Run. */
+  _randomFor(label) {
+    return this.daily ? randomFrom(`${this.daily.day}:${label}`) : Math.random;
+  }
+
+  _resetLoadout() {
+    this.modules = {};
+    this.loadout = loadoutStats();
+    this.draftWaves = [];
+    this.draftOptions = [];
+    this.draftLead = 0;
+    this.draftRamp = 0;
+
+    this.flow = 0;
+    this.flowIdle = 0;
+    this.flowTimer = 0;
+    this.flowTrailTimer = 0;
+    this.tally = { grazes: 0, flows: 0, drafts: 0, asteroids: 0, turrets: 0, bosses: 0, signatures: 0 };
+    this.enemyTime = 1;
+
+    this.blasts = [];
+    this.pendingArcs = [];
+    this.pointDefenseTimer = 0;
+    this.shieldNovaArmed = true;
+    this.secondWindUsed = false;
+    this.gateTimer = 0;
+  }
+
+  /** Slows the fight to a stop, then hands the player three modules. */
+  _beginDraft() {
+    this.draftOptions = draftModules(this.modules, this._randomFor(`draft:${this.tally.drafts}`));
+    if (this.draftOptions.length > 0) this.draftLead = DRAFT_SLOWDOWN;
+  }
+
+  _openDraft() {
+    this.mode = 'draft';
+    this.sound.stopPhantomCue();
+    this.sound.playDraft();
+    this.callbacks.onDraft?.(this.draftOptions, this.modules);
+  }
+
+  /** Installs one of the offered modules and eases time back in. */
+  pickModule(id) {
+    if (this.mode !== 'draft' || !this.draftOptions.some((module) => module.id === id)) return false;
+    this.draftOptions = [];
+    this.tally.drafts++;
+    this.installModule(id);
+    this.mode = 'playing';
+    this.lastFrameTime = performance.now();
+    this.draftRamp = DRAFT_RAMP;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+    this.input.ultimateRequested = false;
+    this.sound.playPickup(true);
+    this.vfx.spawnShockwave(this.playerPos, this.shipDef.colors.accentGlow, 9);
+    this.callbacks.onFloatText?.(`${getModule(id).name} ONLINE`, 'upgrade', this._getPlayerScreenPercent());
+    this._emitHud(true);
+    return true;
+  }
+
+  installModule(id) {
+    this.modules[id] = (this.modules[id] || 0) + 1;
+    this.loadout = loadoutStats(this.modules);
+    this.weapons.loadout = this.loadout;
+    this.maxHp = Math.round(this.baseHull * this.loadout.hull);
+    this.maxShield = Math.round(this.baseShield * this.loadout.shield);
+    this.hp = Math.min(this.hp, this.maxHp);
+    this.shield = Math.min(this.shield, this.maxShield);
+    if (id === 'split_warheads') this.weapons.bonusMissiles = Math.min(4, this.weapons.bonusMissiles + 1);
   }
 
   _applySectorTheme(theme) {
@@ -682,7 +789,7 @@ export class GameEngine {
     const rawDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 
-    if (this.mode === 'paused') {
+    if (this.mode === 'paused' || this.mode === 'draft') {
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -706,6 +813,7 @@ export class GameEngine {
     } else {
       // victory or gameover gentle drift
       this.vfx.update(dt, 0.5);
+      this.asteroids.update(dt);
       this._animateThrusters(0.7, dt);
       if (this.playerMesh && this.mode === 'victory') {
         this.playerMesh.position.z -= 12 * dt;
@@ -721,6 +829,7 @@ export class GameEngine {
     this.vfx.syncVisuals();
     this.weapons.syncVisuals();
     this.enemies.syncVisuals();
+    this.asteroids.syncVisuals();
   }
 
   /** Hitstop, death and boss-kill slow motion. Timers run on real time so they always last as long as authored. */
@@ -728,6 +837,11 @@ export class GameEngine {
     this.hitstopCooldown = Math.max(0, this.hitstopCooldown - rawDt);
     if (this.mode !== 'playing') return 1;
     if (this.deathTimer > 0) return 0.22;
+    if (this.draftLead > 0) {
+      this.draftLead -= rawDt;
+      if (this.draftLead <= 0) this._openDraft();
+      return Math.max(0.02, this.draftLead / DRAFT_SLOWDOWN);
+    }
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= rawDt;
       return 0.04;
@@ -736,6 +850,11 @@ export class GameEngine {
       this.bossSlowMoTimer = Math.max(0, this.bossSlowMoTimer - rawDt);
       const progress = 1 - this.bossSlowMoTimer / BOSS_KILL_SLOWMO;
       return 0.16 + 0.84 * progress ** 3;
+    }
+    if (this.draftRamp > 0) {
+      // Long enough to find the ship again and put a thumb back on the screen.
+      this.draftRamp = Math.max(0, this.draftRamp - rawDt);
+      return 1 - 0.75 * (this.draftRamp / DRAFT_RAMP);
     }
     return 1;
   }
@@ -770,7 +889,7 @@ export class GameEngine {
       const radius = this.isPortrait ? Math.max(9.6, 5.1 / this.camera.aspect) : 9.8;
       this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + radius * 0.52, targetZ - Math.cos(angle) * radius);
       this.camera.lookAt(targetX, targetY, targetZ);
-      this.camera.rotateX(this.isPortrait ? -0.14 : -0.04);
+      this.camera.rotateX(this.isPortrait ? -0.2 : -0.04);
       this.camera.rotateY(Math.atan((this.isPortrait ? -0.066 : 0.15) * this.camera.aspect));
     } else if (this.shipDef.id === 'lumina') {
       // Keep Lyra and the near induction rim in view instead of following the exhaust.
@@ -778,7 +897,7 @@ export class GameEngine {
       const radius = this.isPortrait ? Math.max(8.4, 4.5 / this.camera.aspect) : 9.1;
       this.camera.position.set(targetX - Math.sin(angle) * radius, targetY + 3.6, targetZ - Math.cos(angle) * radius);
       this.camera.lookAt(targetX, targetY + 0.25, targetZ);
-      this.camera.rotateX(this.isPortrait ? -0.19 : -0.06);
+      this.camera.rotateX(this.isPortrait ? -0.25 : -0.06);
       if (!this.isPortrait) this.camera.rotateY(Math.atan(0.15 * this.camera.aspect));
     } else if (this.isPortrait) {
       const camX = Math.sin(this.elapsed * 0.45) * 2.2;
@@ -786,7 +905,7 @@ export class GameEngine {
       const camZ = 10.6;
       this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), dt * 3);
       // Look slightly downward in screen space so the ship sits in the upper-middle open gap above the mobile buttons
-      this.camera.lookAt(this.playerPos.x * 0.5, this.playerPos.y - 1.5, this.playerPos.z - 2.2);
+      this.camera.lookAt(this.playerPos.x * 0.5, this.playerPos.y - 4.8, this.playerPos.z - 2.2);
     } else {
       const camX = -3.6 + Math.sin(this.elapsed * 0.38) * 2.2;
       const camY = 4.6 + Math.cos(this.elapsed * 0.45) * 0.7;
@@ -843,6 +962,7 @@ export class GameEngine {
     this.deathTimer -= rawDt;
     this.vfx.update(dt, 0.6);
     this.enemies.update(dt, this.playerPos, this.currentDifficulty);
+    this.asteroids.update(dt, this.currentDifficulty);
     this.weapons.update(dt, this.elapsed, this.playerPos, false, []);
     this._updateSectorEnvironment(dt);
     this._updateCombatCamera(rawDt);
@@ -855,7 +975,11 @@ export class GameEngine {
   _updatePlaying(dt) {
     this.runTime += dt;
     if (this.ultGuardTimer > 0) this.ultGuardTimer -= dt;
-    const warp = this.weapons.ultActive && !this.weapons.vectorReversal ? 1.85 : 1.0;
+    // Flow slows the enemy's clock and the scenery. The ship, its guns and its cooldowns stay on real time.
+    const targetTime = this.flowTimer > 0 ? BALANCE.flow.enemyTime : 1;
+    this.enemyTime += (targetTime - this.enemyTime) * Math.min(1, dt * 9);
+    const enemyDt = dt * this.enemyTime;
+    const warp = (this.weapons.ultActive && !this.weapons.vectorReversal ? 1.85 : 1.0) * this.enemyTime;
     this.vfx.update(dt, warp, this.sectorEnvironment.active?.activity);
 
     // 1. Player Movement (WASD / Arrow keys + optional Touch/Mouse follow)
@@ -949,6 +1073,9 @@ export class GameEngine {
       }
     }
 
+    this._updateFlow(dt);
+    this._updatePassives(dt);
+
     // 2. Ultimate Activation
     if (this.ultCooldown > 0) {
       this.ultCooldown = Math.max(0, this.ultCooldown - dt);
@@ -997,19 +1124,22 @@ export class GameEngine {
     }
 
     // 4. Wave & Boss Spawning
-    this._updateWaveProgression(dt);
+    this._updateWaveProgression(enemyDt);
     this._updateSectorEnvironment(dt);
 
     // 5. Enemies Update
-    this.enemies.update(dt, this.playerPos, this.currentDifficulty);
+    this.enemies.update(enemyDt, this.playerPos, this.currentDifficulty);
+    this.asteroids.update(enemyDt, this.currentDifficulty, !!this.enemies.boss);
     if (this.weapons.vectorReversal) {
-      const restored = this.weapons.reflectEnemyFire(dt, this.playerPos, this.enemies,
+      const restored = this.weapons.reflectEnemyFire(enemyDt, this.playerPos, this.enemies,
         this.permanentDamageMult, this.reducedMotion.matches);
       this.shield = Math.min(this.maxShield, this.shield + restored);
     }
 
     // 6. Collisions
     this._handleCollisions();
+    this._handleAsteroids(dt);
+    this._resolveChainEffects(dt);
 
     // 7. Pickups Update
     this._updatePickups(dt);
@@ -1031,7 +1161,7 @@ export class GameEngine {
   }
 
   _updateWaveProgression(dt) {
-    if (this.victoryDelayTimer > 0) return;
+    if (this.victoryDelayTimer > 0 || this.draftLead > 0) return;
 
     if (this.isEndless) {
       this._updateEndlessProgression(dt);
@@ -1046,6 +1176,11 @@ export class GameEngine {
         this.waveTimer = 1.6;
       }
       if (this.waveTimer <= 0) {
+        if (this.waveIndex === this.draftWaves[0]) {
+          this.draftWaves.shift();
+          this._beginDraft();
+          return;
+        }
         const wave = waves[this.waveIndex];
         this.enemies.spawnWave(wave, this.currentDifficulty);
         this.waveIndex++;
@@ -1088,7 +1223,7 @@ export class GameEngine {
       this.bossWarningTimer -= dt;
       if (this.bossWarningTimer <= 0) {
         this.bossSpawned = true;
-        const bossDef = getEndlessBoss(this.endlessBossCycle, this.lastEndlessBossName);
+        const bossDef = getEndlessBoss(this.endlessBossCycle, this.lastEndlessBossName, this._randomFor(`boss:${this.endlessBossCycle}`));
         this.lastEndlessBossName = bossDef.name.replace(/\s+MK-\d+$/, '');
         this.enemies.spawnBoss(bossDef, this.currentDifficulty, BALANCE.bossHp.endless);
         this.callbacks.onBossReached?.({
@@ -1104,7 +1239,7 @@ export class GameEngine {
     if (this.endlessAmbushTimer > 0) {
       this.endlessAmbushTimer -= dt;
       if (this.endlessAmbushTimer <= 0) {
-        const ambushEnemy = Math.random() < 0.55 ? 'kamikaze' : 'weaver';
+        const ambushEnemy = this._randomFor(`ambush:${this.endlessWave}`)() < 0.55 ? 'kamikaze' : 'weaver';
         this.enemies.spawnWave(
           {
             formation: 'pincer',
@@ -1140,11 +1275,17 @@ export class GameEngine {
         return;
       }
 
+      if (this.endlessWave === this.draftWaves[0]) {
+        this.draftWaves[0] += DRAFT.endlessEvery;
+        this._beginDraft();
+        if (this.draftLead > 0) return;
+      }
+
       this._lastWaveHadBoss = false;
       this.endlessWave++;
       this.currentDifficulty = 3.2 + (this.endlessWave - 1) * 0.72;
 
-      const wave = generateEndlessWave(this.endlessWave);
+      const wave = generateEndlessWave(this.endlessWave, this._randomFor(`wave:${this.endlessWave}`));
       this.enemies.spawnWave(wave, this.currentDifficulty);
       this.waveTimer = wave.delay;
       if (wave.hasAmbush) {
@@ -1163,13 +1304,171 @@ export class GameEngine {
           ? 0.24
           : 0;
     const isCrit = hitKind !== 'ult' && hitKind !== 'collision' && Math.random() < baseCrit + kindBonus;
-    return { isCrit, finalDamage: isCrit ? Math.round(damage * 1.75) : Math.round(damage) };
+    const total = damage * (hitKind === 'collision' || hitKind === 'blast' ? 1 : this._damageMult());
+    return { isCrit, finalDamage: Math.round(isCrit ? total * 1.75 : total) };
+  }
+
+  _damageMult() {
+    const { damage, comboDamage, criticalDamage } = this.loadout;
+    return damage * (1 + Math.min(comboDamage, this.combo * 0.01)) * (1 + (this._isCritical() ? criticalDamage : 0));
+  }
+
+  get _scoreMult() {
+    return this.flowTimer > 0 ? BALANCE.flow.score : 1;
+  }
+
+  _addScore(points) {
+    this.score += Math.round(points * this._scoreMult * this.threat.score);
+  }
+
+  _earn(credits) {
+    this.creditsEarned += Math.round(credits * this.threat.bounty);
+  }
+
+  _onBossSignature(stage, boss) {
+    const spot = this._projectWorldToScreenPercent(boss.mesh.position);
+    if (stage === 'start') {
+      this.callbacks.onFloatText?.(boss.signature.name, 'red', spot);
+      return;
+    }
+    this.tally.signatures++;
+    this.sound.playPickup(true);
+    this.callbacks.onFloatText?.(`EXPOSED! x${EXPOSED_DAMAGE} DAMAGE`, 'gold', spot);
+  }
+
+  /** Feeds the Flow meter. Grazes also stretch a Flow that is already running, so staying close keeps it alive. */
+  _gainFlow(amount, grazing = false) {
+    const { extend, maxDuration } = BALANCE.flow;
+    if (this.flowTimer > 0) {
+      if (grazing && this.flowAge < maxDuration) this.flowTimer = Math.min(this.flowLength, this.flowTimer + extend);
+      return;
+    }
+    this.flowIdle = 0;
+    this.flow = Math.min(100, this.flow + amount * this.loadout.flowGain);
+    if (this.flow >= 100) this._enterFlow();
+  }
+
+  _enterFlow() {
+    this.flow = 0;
+    this.flowAge = 0;
+    this.tally.flows++;
+    this.flowLength = BALANCE.flow.duration + this.loadout.flowBonus;
+    this.flowTimer = this.flowLength;
+    this.sound.setFlow(true);
+    this.vfx.spawnShockwave(this.playerPos, 0x9ff8ff, 13);
+    this.callbacks.onBanner?.('FLOW STATE', `TIME DILATED // SCORE x${BALANCE.flow.score}`, 'flow');
+  }
+
+  /** A hit ends Flow on the spot and costs part of a charging meter; that risk is what makes it worth chasing. */
+  _breakFlow() {
+    if (this.flowTimer > 0) this.callbacks.onFloatText?.('FLOW BROKEN', 'red', this._getPlayerScreenPercent());
+    this.flow *= 1 - BALANCE.flow.hitLoss;
+    this.flowTimer = 0;
+    this.sound.setFlow(false);
+  }
+
+  _updateFlow(dt) {
+    if (this.flowTimer > 0) {
+      this.flowAge += dt;
+      this.flowTimer -= dt;
+      this.flowTrailTimer -= dt;
+      if (this.flowTrailTimer <= 0) {
+        this.flowTrailTimer = 0.035;
+        const { x, z } = this.playerPos;
+        this.vfx.spawnFlash({ x, y: -0.4, z: z + 1.2 }, this.shipDef.colors.accentGlow, 3.6, 0.3);
+      }
+      if (this.flowTimer <= 0) {
+        this.flowTimer = 0;
+        this.sound.setFlow(false);
+      }
+      return;
+    }
+    this.flowIdle += dt;
+    if (this.flowIdle > BALANCE.flow.idleDelay) this.flow = Math.max(0, this.flow - BALANCE.flow.idleDrain * dt);
+  }
+
+  _updatePassives(dt) {
+    const { id } = this.shipDef;
+    if (id === 'lumina') {
+      const throttle = Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / this.moveSpeed);
+      const target = 1 + BALANCE.passives.lumina.fireRate * throttle;
+      // Builds fast and fades slowly, so a direction change does not cost the bonus.
+      this.weapons.tempo += (target - this.weapons.tempo) * Math.min(1, dt * (target > this.weapons.tempo ? 8 : 1.5));
+    } else if (id === 'noctis') {
+      if (this.gateTimer > 0) this.gateTimer -= dt;
+      else this.playerShieldDome.material.opacity = Math.max(this.playerShieldDome.material.opacity, 0.12);
+    }
+
+    if (this.shield >= this.maxShield * 0.5) this.shieldNovaArmed = true;
+    if (this.loadout.pointDefense) {
+      this.pointDefenseTimer -= dt;
+      if (this.pointDefenseTimer <= 0) this._firePointDefense();
+    }
+  }
+
+  _firePointDefense() {
+    let best = -1;
+    let bestDist = 8.5 ** 2;
+    this.enemies.enemyBullets.forEach((shot, i) => {
+      const dist = shot.mesh.position.distanceToSquared(this.playerPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    if (best < 0) return;
+    this.pointDefenseTimer = this.loadout.pointDefense;
+    const { position } = this.enemies.enemyBullets[best].mesh;
+    this.vfx.spawnLightningArc(this.playerPos, position, 0x6bffb8);
+    this.vfx.spawnHitSparks(position, 0x6bffb8);
+    this.enemies.removeBulletAt(best);
+  }
+
+  /** Queued instead of applied on the spot, so a chain reaction ripples outward instead of resolving inside one kill. */
+  _queueBlast(position, radius, damage, color, delay = 0.06) {
+    this.blasts.push({ position: position.clone(), radius, damage, color, delay });
+  }
+
+  _resolveChainEffects(dt) {
+    const due = [];
+    this.blasts = this.blasts.filter((blast) => {
+      blast.delay -= dt;
+      if (blast.delay > 0) return true;
+      due.push(blast);
+      return false;
+    });
+    for (const { position, radius, damage, color } of due) {
+      this.vfx.spawnShockwave(position, color, radius);
+      for (const enemy of [...this.enemies.enemies]) {
+        const reach = radius + enemy.radius * 0.6;
+        if (enemy.mesh.position.distanceToSquared(position) <= reach * reach) this._applyDamageToEnemy(enemy, damage, 'blast');
+      }
+      this._blastAsteroids(position, radius, damage);
+    }
+
+    const arcs = this.pendingArcs;
+    this.pendingArcs = [];
+    for (const [targets, damage, color] of arcs) this._dischargeArc(targets, damage, color);
+  }
+
+  _dischargeArc(targets, damage, color) {
+    const hits = this.weapons.dischargeArc(this.playerPos, this.enemies.enemies, targets, damage, this.permanentDamageMult, color);
+    for (const { enemy, damage: amount } of hits) this._applyDamageToEnemy(enemy, amount, 'tesla');
+  }
+
+  _clearFireAround(radius) {
+    for (let i = this.enemies.enemyBullets.length - 1; i >= 0; i--) {
+      const { position } = this.enemies.enemyBullets[i].mesh;
+      if (position.distanceToSquared(this.playerPos) > radius * radius) continue;
+      this.vfx.spawnHitSparks(position, 0x45f8ff);
+      this.enemies.removeBulletAt(i);
+    }
   }
 
   _applyDamageToEnemy(enemy, damage, hitKind = 'bolt', impactWorldPos = null) {
     if (enemy.dead || this.enemies.isImmune(enemy)) return;
 
-    const { isCrit, finalDamage } = this._rollDamage(damage, hitKind);
+    const { isCrit, finalDamage } = this._rollDamage(damage * this.enemies.exposure(enemy), hitKind);
 
     // Floating Damage Numbers for Crits, Railguns, Missiles, Bombs, Heavy Rockets, Tesla, or Boss hits
     if (hitKind !== 'collision' && finalDamage > 0) {
@@ -1205,12 +1504,13 @@ export class GameEngine {
       this.maxCombo = Math.max(this.maxCombo, this.combo);
       this.comboTimer = COMBO_WINDOW;
       const mult = Math.min(8, 1 + Math.floor(this.combo / 4));
-      this.score += enemy.score * mult;
-      this.creditsEarned += enemy.isBoss
+      this._addScore(enemy.score * mult);
+      this._earn(enemy.isBoss
         ? this.isEndless
           ? 140 + this.endlessBossCycle * 75
           : this.currentSector.rewardCredits
-        : Math.max(1, Math.round((6 + this.currentDifficulty * 1.8) * BALANCE.killCredits));
+        : Math.max(1, Math.round((6 + this.currentDifficulty * 1.8) * BALANCE.killCredits)));
+      this._onKillEffects(enemy);
       if (!enemy.isBoss) {
         this.sound.playKillConfirm(Math.min(8, Math.ceil(this.combo / 2)));
         if (enemy.maxHp >= 200) this._hitstop(0.035);
@@ -1223,6 +1523,7 @@ export class GameEngine {
       }
 
       if (enemy.isBoss) {
+        this.tally.bosses++;
         this.enemies.clearEnemyBullets();
         // Chain-detonate any remaining boss minions
         for (let k = this.enemies.enemies.length - 1; k >= 0; k--) {
@@ -1250,7 +1551,7 @@ export class GameEngine {
           );
         } else {
           this.victoryDelayTimer = Math.max(1.65, this.weapons.phantomOverdrive?.detonated ? this.weapons.ultTimer : 0);
-          this.callbacks.onBanner?.('SECTOR BOSS DESTROYED!', `+${this.currentSector.rewardCredits} CREDITS`, 'upgrade');
+          this.callbacks.onBanner?.('SECTOR BOSS DESTROYED!', `+${Math.round(this.currentSector.rewardCredits * this.threat.bounty)} CREDITS`, 'upgrade');
         }
       } else {
         const dropChance = this.weapons.currentTier.level < 5 ? 0.48 : 0.34;
@@ -1261,10 +1562,25 @@ export class GameEngine {
     }
   }
 
+  _onKillEffects(enemy) {
+    const { blast } = this.loadout;
+    if (blast > 0 && !enemy.isBoss) this._queueBlast(enemy.mesh.position, 7, enemy.maxHp * blast, 0xff9a2e);
+    if (this.threat.partingShot && !enemy.isBoss) this.enemies.partingShot(enemy, this.playerPos);
+    // Ultimates rack up kills on their own, so they do not feed Flow.
+    if (!this.weapons.ultActive) this._gainFlow(BALANCE.flow.kill);
+    if (this.shipDef.id === 'sovereign') this._repair(BALANCE.passives.sovereign.killRepair);
+    const { killsPerArc, arcTargets, arcDamage } = BALANCE.passives.aether;
+    if (this.shipDef.id === 'aether' && this.combo % killsPerArc === 0) this.pendingArcs.push([arcTargets, arcDamage, 0x00f4ff]);
+  }
+
+  _repair(share) {
+    this.hp = Math.min(this.maxHp, this.hp + this.maxHp * share);
+  }
+
   _applyDamageToTurret(turret, damage, hitKind = 'bolt', impactWorldPos = null) {
     if (!turret || turret.dead || this.enemies.isImmune(turret.boss)) return;
 
-    const { isCrit, finalDamage } = this._rollDamage(damage, hitKind);
+    const { isCrit, finalDamage } = this._rollDamage(damage * this.enemies.exposure(turret.boss), hitKind);
 
     if (finalDamage > 0 && (isCrit || this.dmgTextTimer <= 0 || hitKind === 'rail' || hitKind === 'missile' || hitKind === 'heavy_rocket')) {
       if (!isCrit) this.dmgTextTimer = 0.1;
@@ -1278,8 +1594,10 @@ export class GameEngine {
 
     if (killed) {
       this._hitstop(0.06);
-      this.score += 500;
-      this.creditsEarned += 25;
+      this.tally.turrets++;
+      this._addScore(500);
+      this._earn(25);
+      this._gainFlow(BALANCE.flow.turret);
       const dropType = Math.random() < 0.55 ? 'weapon' : 'ult';
       this._spawnPickup(turret.worldPos, dropType);
       this.callbacks.onFloatText?.(
@@ -1352,6 +1670,8 @@ export class GameEngine {
       }
     }
 
+    this._blastAsteroids(impactPos, sr, bullet.damage);
+
     // Vaporize incoming enemy bullets caught inside the thermobaric blast!
     for (let ebIdx = this.enemies.enemyBullets.length - 1; ebIdx >= 0; ebIdx--) {
       const eb = this.enemies.enemyBullets[ebIdx];
@@ -1393,6 +1713,7 @@ export class GameEngine {
             } else if (b.splashRadius > 0) {
               this.vfx.spawnShockwave(impactPos, 0xff9a2e, b.splashRadius * 0.85);
             }
+            if (b.kind === 'missile' && !b.fragment) this.weapons.spawnFragments(impactPos, b.damage);
             if (!b.piercing) {
               removeBullet = true;
               break;
@@ -1450,8 +1771,10 @@ export class GameEngine {
             }
           }
 
+          if (b.kind === 'missile' && !b.fragment) this.weapons.spawnFragments(impactPos, b.damage);
+
           if (!b.piercing) {
-            removeBullet = true;
+            removeBullet = !this.weapons.ricochet(b, this.enemies.enemies);
             break;
           }
         }
@@ -1469,9 +1792,11 @@ export class GameEngine {
 
     // 2. Enemy Bullets vs Player (+ Near-Miss GRAZE Mechanic!)
     const playerHitRadius = 0.95;
-    const grazeOuterRadius = 2.65;
+    const { grazeReach, grazeGain } = this.shipDef.id === 'viper' ? BALANCE.passives.viper : { grazeReach: 1, grazeGain: 1 };
+    const grazeOuterRadius = 2.65 * grazeReach;
     for (let i = this.enemies.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemies.enemyBullets[i];
+      if (!eb) continue; // Shield Nova or Second Wind just cleared the field.
       const dx = eb.mesh.position.x - this.playerPos.x;
       const dz = eb.mesh.position.z - this.playerPos.z;
       const distSq = dx * dx + dz * dz;
@@ -1479,7 +1804,7 @@ export class GameEngine {
 
       if (distSq <= hitDist * hitDist) {
         this.enemies.removeBulletAt(i);
-        this._damagePlayer(eb.damage);
+        if (!this._returnShot(eb)) this._damagePlayer(eb.damage);
       } else if (
         !eb.grazed &&
         !this.weapons.ultActive &&
@@ -1490,8 +1815,11 @@ export class GameEngine {
         if (distSq <= grazeDist * grazeDist) {
           eb.grazed = true;
           // Flying close is the fast way to charge, so grazes skip the global ult nerf.
-          this._gainUlt(3);
-          this.score += 50;
+          this.tally.grazes++;
+          this._gainUlt(3 * grazeGain);
+          this._gainFlow(BALANCE.flow.graze * grazeGain, true);
+          if (this.loadout.grazeArcs) this.pendingArcs.push([this.loadout.grazeArcs, 34, 0xc76bff]);
+          this._addScore(50);
           if (this.combo > 0) this.comboTimer = Math.min(COMBO_WINDOW, this.comboTimer + 0.6);
           if (this.playerShieldDome) {
             this.playerShieldDome.material.opacity = Math.max(this.playerShieldDome.material.opacity, 0.36);
@@ -1500,7 +1828,7 @@ export class GameEngine {
           this.sound.playGraze();
           if (this.grazeTextTimer <= 0) {
             this.grazeTextTimer = 0.32;
-            this.callbacks.onFloatText?.('GRAZE! +ULT', 'graze', this._getPlayerScreenPercent());
+            this.callbacks.onFloatText?.('GRAZE! +FLOW', 'graze', this._getPlayerScreenPercent());
           }
         }
       }
@@ -1514,21 +1842,105 @@ export class GameEngine {
       const dz = e.mesh.position.z - this.playerPos.z;
       const hitDist = e.radius * 0.8 + playerHitRadius;
       if (dx * dx + dz * dz <= hitDist * hitDist) {
-        this._damagePlayer((e.isBoss ? 28 : 22) * BALANCE.enemyDamage);
+        const ram = this.shipDef.id === 'valkyrie' && !e.isBoss;
+        const impact = e.mesh.position;
+        this._damagePlayer((e.isBoss ? 28 : 22) * BALANCE.enemyDamage * (ram ? BALANCE.passives.valkyrie.ramDamage : 1), ram);
         if (!e.isBoss) {
+          if (ram) this._ramBlast(impact);
           this._applyDamageToEnemy(e, 999, 'collision');
         }
       }
     }
   }
 
-  _damagePlayer(amount) {
+  /** Rocks stop everyone's fire, so they are cover as well as a hazard. */
+  _handleAsteroids(dt) {
+    const { rocks } = this.asteroids;
+    if (rocks.length === 0) return;
+
+    for (let i = this.weapons.bullets.length - 1; i >= 0; i--) {
+      const bullet = this.weapons.bullets[i];
+      const rock = this.asteroids.at(bullet.mesh.position, bullet.radius);
+      // Penetrating rounds pass through, but only bite each rock once.
+      if (!rock || bullet.hitIds.has(rock)) continue;
+      bullet.hitIds.add(rock);
+      const impact = bullet.mesh.position.clone();
+      this.vfx.spawnHitSparks(impact, 0xffa45c);
+      if (bullet.kind === 'heavy_rocket') this._detonateHeavyRocket(bullet, impact);
+      else this._damageAsteroid(rock, bullet.damage * this._damageMult());
+      if (!bullet.piercing) this.weapons.removeBulletAt(i);
+    }
+
+    for (let i = this.enemies.enemyBullets.length - 1; i >= 0; i--) {
+      const { position } = this.enemies.enemyBullets[i].mesh;
+      if (!this.asteroids.at(position, 0.2)) continue;
+      this.vfx.spawnHitSparks(position, 0xffa45c);
+      this.enemies.removeBulletAt(i);
+    }
+
+    // Ultimate beams have no bullets to collide with, so they burn whatever drifts into the firing lane.
+    if (this.weapons.beamUltimateActive) {
+      for (const rock of [...rocks]) {
+        const ahead = this.playerPos.z - rock.position.z;
+        if (ahead > 0 && Math.abs(rock.position.x - this.playerPos.x) < 4 + rock.radius) this._damageAsteroid(rock, rock.maxHp * 5 * dt);
+      }
+    }
+
+    const hit = this.asteroids.at(this.playerPos, 0.85);
+    if (!hit || this.invulnTimer > 0) return;
+    const ram = this.shipDef.id === 'valkyrie';
+    this._damagePlayer(BALANCE.asteroids.ram * BALANCE.enemyDamage * (ram ? BALANCE.passives.valkyrie.ramDamage : 1), ram);
+    if (ram) this._ramBlast(hit.position);
+    this._damageAsteroid(hit, Infinity);
+  }
+
+  _damageAsteroid(rock, damage) {
+    if (!this.asteroids.damage(rock, damage, this.currentDifficulty)) return;
+    this.tally.asteroids++;
+    this._addScore(BALANCE.asteroids.score);
+    this.sound.playExplosion(false);
+    if (rock.size > 1.7 && Math.random() < 0.18) this._spawnPickup(rock.position);
+  }
+
+  _blastAsteroids(position, radius, damage) {
+    for (const rock of [...this.asteroids.rocks]) {
+      if (rock.position.distanceToSquared(position) <= (radius + rock.radius) ** 2) this._damageAsteroid(rock, damage);
+    }
+  }
+
+  _ramBlast(position) {
+    const { blastRadius, blastDamage } = BALANCE.passives.valkyrie;
+    const damage = blastDamage * this.weapons.currentTier.damageMult * this.permanentDamageMult;
+    this._queueBlast(position, blastRadius, damage, this.shipDef.colors.accentGlow, 0);
+    this.vfx.addShake(0.5);
+  }
+
+  /** Noctis' Vector Gate: every few seconds one shot goes back where it came from. */
+  _returnShot(shot) {
+    if (this.shipDef.id !== 'noctis' || this.gateTimer > 0 || this.invulnTimer > 0 || this.victoryDelayTimer > 0) return false;
+    const { reload, returnDamage } = BALANCE.passives.noctis;
+    this.gateTimer = reload;
+    const scale = 56 / (Math.hypot(shot.vx, shot.vz) || 1);
+    const bolt = this.weapons._spawnBullet(shot.mesh.position, -shot.vx * scale, -shot.vz * scale,
+      shot.damage * returnDamage * this.permanentDamageMult, RETURN_COLOR, 'reversal');
+    bolt.speed = 56;
+    this.playerShieldDome.material.opacity = 0.8;
+    this.sound.playVectorReversal(true);
+    this.vfx.spawnShockwave(this.playerPos, RETURN_COLOR, 4.5);
+    this.callbacks.onFloatText?.('SHOT RETURNED', 'gold', this._getPlayerScreenPercent());
+    return true;
+  }
+
+  _damagePlayer(amount, ram = false) {
     if (this.invulnTimer > 0 || this.victoryDelayTimer > 0 || this.deathTimer > 0) return;
 
     this.invulnTimer = BALANCE.hitInvuln;
     this.shieldRegenDelay = BALANCE.shieldRegenDelay;
     this.damageTaken += amount;
-    this.combo = 0;
+    if (!ram) {
+      this.combo = 0;
+      this._breakFlow();
+    }
 
     this.sound.playPlayerDamage();
     this.vfx.addShake(0.65);
@@ -1543,14 +1955,34 @@ export class GameEngine {
       const absorbed = Math.min(this.shield, remaining);
       this.shield -= absorbed;
       remaining -= absorbed;
+      if (this.shield <= 0 && this.loadout.shieldNova && this.shieldNovaArmed) this._fireShieldNova();
     }
     if (remaining > 0) {
       this.hp = Math.max(0, this.hp - remaining);
     }
 
+    if (this.hp <= 0 && this.loadout.secondWind && !this.secondWindUsed) this._triggerSecondWind();
     if (this.hp <= 0) this._beginDeath();
     else this._hitstop(0.05);
     this._emitHud(true);
+  }
+
+  _fireShieldNova() {
+    this.shieldNovaArmed = false;
+    this._clearFireAround(13);
+    const damage = 140 * this.shipDef.stats.damage * this.weapons.currentTier.damageMult * this.permanentDamageMult;
+    this._queueBlast(this.playerPos, 13, damage, 0x6bffb8, 0);
+    this.sound.playPlasmaBomb();
+  }
+
+  _triggerSecondWind() {
+    this.secondWindUsed = true;
+    this.hp = Math.round(this.maxHp * this.loadout.secondWind);
+    this.invulnTimer = 2;
+    this.enemies.clearEnemyBullets();
+    this.vfx.spawnShockwave(this.playerPos, 0x6bffb8, 16);
+    this.sound.playPickup(true);
+    this.callbacks.onBanner?.('SECOND WIND', 'EMERGENCY REACTOR SPENT', 'upgrade');
   }
 
   _isCritical() {
@@ -1568,6 +2000,8 @@ export class GameEngine {
     this.weapons.ultActive = false;
     this.playerHull.visible = false;
     for (const drone of this.weapons.drones) drone.visible = false;
+    this.draftLead = 0;
+    this.draftRamp = 0;
     this.sound.setCritical(false);
     this.sound.setBGMMode('menu');
     this.sound.playExplosion(true);
@@ -1618,7 +2052,8 @@ export class GameEngine {
   }
 
   _collectPickup(type) {
-    this.score += 85;
+    this._addScore(85);
+    if (this.loadout.repair) this._repair(this.loadout.repair);
     const pos = this._getPlayerScreenPercent();
     if (type === 'weapon') {
       const upgraded = this.weapons.addXp(56);
@@ -1673,6 +2108,9 @@ export class GameEngine {
     const boss = this.enemies.boss;
     return {
       isEndless: this.isEndless,
+      day: this.daily?.day ?? null,
+      threat: this.threat.level,
+      tally: { ...this.tally },
       shipId: this.shipDef.id,
       waveReached: this.endlessWave,
       bossesDefeated: this.endlessBossCycle - (boss || this.bossWarningTimer > 0 ? 1 : 0),
@@ -1685,6 +2123,7 @@ export class GameEngine {
       duration: Math.round(this.runTime),
       credits: Math.round(this.creditsEarned * (this.isEndless ? 0.85 : 0.65)),
       weaponLevel: this.weapons.currentTier.level,
+      modules: { ...this.modules },
       bossName: boss?.bossDef.name,
       bossHpLeft: boss ? Math.max(1, Math.ceil((boss.hp / boss.maxHp) * 100)) : null
     };
@@ -1692,16 +2131,18 @@ export class GameEngine {
 
   /** What the current flight is worth if it stopped right now, or null when no run is in progress. */
   peekRun() {
-    return this.mode === 'playing' || this.mode === 'paused' ? this._runResult() : null;
+    return this.inRun ? this._runResult() : null;
   }
 
   _completeSector() {
     this.mode = 'victory';
+    this.asteroids.interval = 0;
     this._clearSectorEnvironment();
     this.weapons.clearPhantom();
     this.weapons.clearVectorReversal();
     this._updateCombatCamera(0, true);
     this.sound.setCritical(false);
+    this.sound.setFlow(false);
     this.sound.playPickup(true);
     this.sound.setBGMMode('menu');
     const { rank, points } = rankRun({
@@ -1718,6 +2159,7 @@ export class GameEngine {
   _triggerGameOver() {
     const result = this._runResult();
     this.mode = 'gameover';
+    this.asteroids.interval = 0;
     this._clearSectorEnvironment();
     this._updateCombatCamera(0, true);
     if (this.isEndless) result.credits = Math.max(25, result.credits);
@@ -1734,6 +2176,8 @@ export class GameEngine {
 
     this.callbacks.onHudUpdate({
       isEndless: this.isEndless,
+      isDaily: !!this.daily,
+      threat: this.threat.level,
       sectorId: this.currentSector.id,
       sectorName: this.currentSector.name,
       hp: Math.ceil(this.hp),
@@ -1754,6 +2198,8 @@ export class GameEngine {
       combo: this.combo,
       comboLeft: this.combo > 0 ? Math.max(0, this.comboTimer / COMBO_WINDOW) : 0,
       critical: this._isCritical(),
+      flow: this.flowTimer > 0 ? this.flowTimer / this.flowLength : this.flow / 100,
+      flowActive: this.flowTimer > 0,
       difficulty: this.currentDifficulty,
       weaponTier: this.weapons.currentTier,
       weaponProgress: this.weapons.getNextTierProgress(),
@@ -1769,6 +2215,8 @@ export class GameEngine {
             hp: Math.max(0, Math.ceil(boss.hp)),
             maxHp: boss.maxHp,
             layers: boss.hpLayers || 1,
+            signature: boss.signature?.name ?? null,
+            exposed: boss.exposedTimer > 0 ? EXPOSED_DAMAGE : 0,
             aliveTurrets: boss.turrets ? boss.turrets.filter((t) => !t.dead).length : 0
           }
         : null

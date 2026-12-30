@@ -2,7 +2,7 @@
 
 Evaluasi end-to-end per 30 Des 2026, fokus ke satu pertanyaan: **kenapa orang belum ketagihan, dan apa yang harus dibenerin duluan?**
 
-## 0. Status: Fase 1-3 selesai di lokal (30 Des 2026)
+## 0. Status: Fase 1-3 udah live, Fase 4-5 selesai di lokal (30 Des 2026)
 
 Analisis di bawah menggambarkan game **sebelum** perubahan ini. Angka "sesudah" dari bot `average`, 16 run per sector (`npm run sim -- --bots average --runs 16`).
 
@@ -15,7 +15,30 @@ Analisis di bawah menggambarkan game **sebelum** perubahan ini. Angka "sesudah" 
 | Geometry GPU setelah 36 dtk Endless | 1190 | 80 |
 | Quit di tengah run | credits dan rekor hangus | tersimpan, termasuk kalau tab dimatikan |
 
-Semua angka tuning ada di `src/data/balance.js`. Fase 4-5 nunggu data pemain asli, terutama event `run_abandon`, `endless_abandon`, dan `duration` di `/stats`.
+**Fase 4 (Overclock Draft, Flow State, pasif kapal), diukur dengan bot yang milih modul secara acak:**
+
+| | Hasil |
+|---|---|
+| Run campaign yang kalah | 17,5% dari 160 (Sector 1: 0%) |
+| Flow State per sector | sekitar 2 kali |
+| Endless | rata-rata wave 14 (Valkyrie) sampai 21 (Sovereign), 137-198 dtk, 8 run per kapal |
+
+Angka modul ada di `src/data/modules.js`, sisanya di `src/data/balance.js`. Modul yang dipakai tiap run ikut kecatat otomatis dan muncul di kartu "OVERCLOCK MODULES" di `/stats`.
+
+**Fase 5 (Threat Level, jurus boss, asteroid, Daily Ops):**
+
+- **Threat I-V** buat sector yang udah clear. Aturannya numpuk, bounty dan skor +25% per level.
+- **10 jurus khas boss**, satu per archetype. Boss setengah kebal pas jurusnya jalan, terus kebuka 2,4 detik (damage x1,5).
+- **Asteroid beneran** di Sector 2, 4, 6, 8, 10, Endless, dan Daily Run. Bisa ditembak, ditabrak, dan dipakai berlindung.
+- **Daily Ops:** satu run harian yang sama buat semua orang plus 3 kontrak. Posisi harian muncul otomatis, tanpa form.
+- **Bug lama yang dibenerin:** boss yang mundur sedikit dianggap baru datang lagi, jadi gerakannya patah dan serangannya sering ketahan. Setelah beres, boss jauh lebih galak. Makanya `bossDamage` turun dari 1,5 ke 0,9 dan `enemyDamagePerLevel` dari 0,085 ke 0,055.
+
+| Bot `average`, Valkyrie | Hasil |
+|---|---|
+| Campaign yang kalah | 19% dari 160 run (Sector 1: 0%, Sector 10: 10 dari 16) |
+| Durasi sector | 61-79 dtk |
+| Lama lawan boss | 16-33 dtk |
+| Threat V di Sector 3 dan 6, upgrade masih rendah | 11 dari 16 kalah |
 
 ## 1. Kesimpulan
 

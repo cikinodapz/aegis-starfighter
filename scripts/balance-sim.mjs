@@ -3,6 +3,8 @@
  *
  *   npm run sim                          all sectors, average + good bot
  *   npm run sim -- --sectors 1,5 --runs 12 --bots good --endless
+ *   npm run sim -- --install glass_cannon,kill_chain    start every run with these modules
+ *   npm run sim -- --threat 3            fly every sector at Threat Level III
  *   node scripts/balance-sim.mjs --tune '{"enemyDamage":2}'   try values without editing balance.js
  *
  * Bots are a yardstick, not players: use them to compare one tuning against another. `average` reacts late and
@@ -24,6 +26,8 @@ const bots = String(arg('bots', 'average,good')).split(',');
 const runs = Number(arg('runs', 8));
 const ships = String(arg('ship', 'valkyrie')).split(',');
 const tune = JSON.parse(arg('tune', '{}'));
+const install = String(arg('install', '')).split(',').filter(Boolean);
+const threat = Number(arg('threat', 0));
 const PAGES = Number(arg('pages', 4));
 
 const chrome = [
@@ -66,7 +70,7 @@ const server = http.createServer((req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
 /** Runs inside the page: one full flight on a fake clock, without drawing or audio. */
-function fly({ sector, bot, ship, upgrades, maxSeconds }) {
+function fly({ sector, bot, ship, upgrades, maxSeconds, install, threat }) {
   const { engine, sound, save } = window.__sim;
   const skill = {
     average: { think: 0.24, sight: 1.55, error: 1.5, margin: 1 },
@@ -89,16 +93,28 @@ function fly({ sector, bot, ship, upgrades, maxSeconds }) {
   engine.callbacks.onGameOver = (r) => { result = { ...r, win: 0 }; };
   engine.lastFrameTime = window.__clock;
   if (sector === 0) engine.startEndless(state);
-  else engine.startSector(sector, state);
+  else engine.startSector(sector, state, { threat });
   engine.input.mouseFire = true;
+  for (const id of install) engine.installModule(id);
 
-  let time = 0, think = 0, goalX = 0, goalZ = 10, bossAt = null, bossEnd = null, ultFrames = 0, frames = 0;
+  let time = 0, think = 0, goalX = 0, goalZ = 10, bossAt = null, bossEnd = null, ultFrames = 0, flowFrames = 0, frames = 0;
   while (!result && time < maxSeconds) {
     window.__clock += 1000 / 60;
+    if (engine.mode === 'draft') {
+      engine.pickModule(engine.draftOptions[Math.floor(Math.random() * engine.draftOptions.length)].id);
+      engine.lastFrameTime = window.__clock;
+      continue;
+    }
     time += 1 / 60;
     think -= 1 / 60;
     const me = engine.playerPos;
     if (think <= 0) {
+      // Red warning lanes, as lines from their origin toward the target.
+      const lanes = engine.enemies.telegraphs.map((t) => {
+        const from = t.originFn();
+        const angle = t.straightZ ? 0 : Math.atan2(t.targetPos.x - from.x, t.targetPos.z - from.z);
+        return { from, nx: Math.cos(angle), nz: -Math.sin(angle), half: t.width * 0.4 + 1.2 };
+      });
       think = skill.think;
       let target = 0, nearest = -45;
       for (const enemy of engine.enemies.enemies) {
@@ -106,7 +122,10 @@ function fly({ sector, bot, ship, upgrades, maxSeconds }) {
         if (z < me.z - 3 && z > nearest) { nearest = z; target = x; }
       }
       let best = Infinity;
-      for (const dx of [-7, -4, -2, 0, 2, 4, 7]) {
+      // Signature moves are slow, announced and always the same, so anyone reads them further ahead than stray fire.
+      const { boss } = engine.enemies;
+      const reading = boss && (boss.signature || boss.exposedTimer > 0);
+      for (const dx of reading ? [-14, -10, -7, -4, -2, 0, 2, 4, 7, 10, 14] : [-7, -4, -2, 0, 2, 4, 7]) {
         for (const dz of [-3, 0, 3]) {
           const x = Math.max(-19, Math.min(19, me.x + dx));
           const z = Math.max(2, Math.min(15, me.z + dz));
@@ -118,10 +137,20 @@ function fly({ sector, bot, ship, upgrades, maxSeconds }) {
                 b.mesh.position.z + b.vz * t - (me.z + (z - me.z) * k));
               if (gap < skill.sight) cost += (skill.sight - gap) * 6;
             }
+            const arrival = reading && b.vz > 0 ? (z - b.mesh.position.z) / b.vz : 0;
+            if (arrival > 0.25 && arrival < 1.3 && Math.abs(b.mesh.position.x + b.vx * arrival - x) < 1.6) cost += 3;
           }
           for (const enemy of engine.enemies.enemies) {
             const gap = Math.hypot(enemy.mesh.position.x - x, enemy.mesh.position.z - z);
             if (gap < 4) cost += (4 - gap) * 4;
+          }
+          for (const { from, nx, nz, half } of lanes) {
+            const gap = Math.abs((x - from.x) * nx + (z - from.z) * nz);
+            if (gap < half) cost += (half - gap) * 3;
+          }
+          for (const rock of engine.asteroids.rocks) {
+            const gap = Math.hypot(rock.position.x + rock.vx * 0.3 - x, rock.position.z + rock.vz * 0.3 - z) - rock.radius;
+            if (gap < 2) cost += (2 - gap) * 5;
           }
           if (cost < best) { best = cost; goalX = x; goalZ = z; }
         }
@@ -139,6 +168,7 @@ function fly({ sector, bot, ship, upgrades, maxSeconds }) {
     engine._loop(window.__clock);
     frames++;
     if (engine.weapons.ultActive) ultFrames++;
+    if (engine.flowTimer > 0) flowFrames++;
     if (boss && bossAt === null) bossAt = time;
     if (bossAt !== null && bossEnd === null && !engine.enemies.boss) bossEnd = time;
   }
@@ -146,6 +176,7 @@ function fly({ sector, bot, ship, upgrades, maxSeconds }) {
     win: result?.win ?? 0, timeout: !result, time, boss: bossAt === null ? null : (bossEnd ?? time) - bossAt,
     diedToBoss: result?.win === 0 && bossAt !== null, rank: result?.rank ?? '-',
     credits: result?.credits ?? engine.creditsEarned, wave: engine.endlessWave, ult: ultFrames / frames,
+    flows: engine.tally.flows, moves: engine.tally.signatures, flow: flowFrames / frames,
     damage: engine.damageTaken / (engine.maxHp + engine.maxShield), tier: engine.weapons.currentTier.level
   };
 }
@@ -181,7 +212,7 @@ const queue = jobs.flatMap((job) => Array.from({ length: runs }, () => job));
 await Promise.all(pages.map(async (page) => {
   for (let job = queue.shift(); job; job = queue.shift()) {
     job.out.push(await page.evaluate(fly, {
-      sector: job.sector, bot: job.bot, ship: job.ship, upgrades: upgradesFor(job.sector), maxSeconds: job.sector ? 300 : 600
+      sector: job.sector, bot: job.bot, ship: job.ship, upgrades: upgradesFor(job.sector), install, threat, maxSeconds: job.sector ? 300 : 600
     }));
   }
 }));
@@ -197,11 +228,14 @@ console.table(jobs.map(({ ship, bot, sector, out }) => ({
   won: sector ? `${out.filter((r) => r.win).length}/${out.length}` : `wave ${mean(out, 'wave')}`,
   secs: mean(out, 'time'),
   boss: mean(out, 'boss'),
+  moves: mean(out, 'moves', 1),
   bossLosses: out.filter((r) => r.diedToBoss).length,
   damage: mean(out, 'damage', 2),
   ranks: sector ? out.map((r) => r.rank).sort().join('') : '',
   tier: mean(out, 'tier', 1),
   ult: mean(out, 'ult', 2),
+  flows: mean(out, 'flows', 1),
+  flow: mean(out, 'flow', 2),
   credits: mean(out, 'credits')
 })));
 const campaign = jobs.filter((j) => j.sector);

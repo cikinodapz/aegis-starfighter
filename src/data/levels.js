@@ -464,7 +464,8 @@ export const ENDLESS_THEME = {
 
 const ENDLESS_FORMATIONS = ['v_formation', 'pincer', 'sine_stream', 'escort', 'sniper_wall', 'swarm', 'line'];
 
-export function generateEndlessWave(waveNum) {
+/** `random` is seeded in the Daily Run, so everyone meets the same waves. */
+export function generateEndlessWave(waveNum, random = Math.random) {
   const pool =
     waveNum <= 2
       ? ['striker', 'weaver', 'kamikaze']
@@ -472,13 +473,13 @@ export function generateEndlessWave(waveNum) {
         ? ['striker', 'weaver', 'kamikaze', 'gunship', 'sniper', 'shielder']
         : ['striker', 'kamikaze', 'gunship', 'bomber', 'sniper', 'shielder', 'elite'];
 
-  const enemy = pool[Math.floor(Math.random() * pool.length)];
+  const enemy = pool[Math.floor(random() * pool.length)];
   const escortPool = ['scout', 'weaver', 'kamikaze', 'sniper', 'shielder'];
-  const escort = escortPool[Math.floor(Math.random() * escortPool.length)];
+  const escort = escortPool[Math.floor(random() * escortPool.length)];
 
-  let formation = ENDLESS_FORMATIONS[Math.floor(Math.random() * ENDLESS_FORMATIONS.length)];
-  if (enemy === 'kamikaze') formation = Math.random() < 0.6 ? 'swarm' : 'pincer';
-  if (enemy === 'sniper') formation = Math.random() < 0.65 ? 'sniper_wall' : 'escort';
+  let formation = ENDLESS_FORMATIONS[Math.floor(random() * ENDLESS_FORMATIONS.length)];
+  if (enemy === 'kamikaze') formation = random() < 0.6 ? 'swarm' : 'pincer';
+  if (enemy === 'sniper') formation = random() < 0.65 ? 'sniper_wall' : 'escort';
 
   const count = Math.min(16, 6 + Math.floor(waveNum * 0.85));
   const delay = Math.max(2.6, 4.1 - waveNum * 0.08);
@@ -495,11 +496,11 @@ export function generateEndlessWave(waveNum) {
   };
 }
 
-export function getEndlessBoss(bossCycle, prevName = '') {
+export function getEndlessBoss(bossCycle, prevName = '', random = Math.random) {
   // Prefer higher-tier bosses as bossCycle rises, while keeping variety!
   const minIdx = Math.min(5, Math.floor((bossCycle - 1) * 0.8));
   const candidates = SECTORS.slice(minIdx).map((s) => s.boss);
-  let picked = candidates[Math.floor(Math.random() * candidates.length)];
+  let picked = candidates[Math.floor(random() * candidates.length)];
   if (candidates.length > 1 && picked.name === prevName) {
     picked = candidates[(candidates.indexOf(picked) + 1) % candidates.length];
   }

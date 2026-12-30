@@ -7,6 +7,8 @@ import { Telemetry } from './game/Telemetry.js';
 import { HANGAR_UPGRADES, getUpgradeCost } from './data/upgrades.js';
 import { SECTORS } from './data/levels.js';
 import { SHIPS } from './data/ships.js';
+import { ALL_CONTRACTS_BONUS, DAILY_UPGRADE_LEVEL, advanceContracts, dailyRun, dailyState, dayKey, standingText } from './data/daily.js';
+import { THREAT_NAMES, unlockedThreat } from './data/threat.js';
 
 const params = new URLSearchParams(window.location.search);
 const cinematicEnvironment = params.get('env') === 'cinematic';
@@ -25,7 +27,8 @@ window.addEventListener('keydown', unlockAudio);
 
 const canvas = document.getElementById('game-canvas');
 let activeSectorId = saveData.lastPlayedSector || 1;
-let activeEndlessMode = false;
+let activeThreat = 0;
+let activeMode = 'sector'; // 'sector' | 'endless' | 'daily'
 
 const ui = new UIManager({
   onContinue() {
@@ -43,6 +46,20 @@ const ui = new UIManager({
     ui.showScreen('sectors');
     ui.renderSectors(saveData, saveData.highestUnlockedSector);
     engine.enterPreview(saveData.selectedShipId, saveData.highestUnlockedSector);
+  },
+
+  onOpenDaily() {
+    sound.init();
+    sound.playUI();
+    ui.renderDaily(saveData);
+    ui.showScreen('daily');
+    engine.enterPreview(dailyRun(dayKey()).shipId, 10);
+  },
+
+  onStartDaily() {
+    sound.init();
+    sound.playUI();
+    startDaily();
   },
 
   onOpenHangar() {
@@ -98,10 +115,10 @@ const ui = new UIManager({
     engine.enterPreview(saveData.selectedShipId, sectorId);
   },
 
-  onStartSector(sectorId) {
+  onStartSector(sectorId, threat = 0) {
     sound.init();
     sound.playUI();
-    startSector(sectorId);
+    startSector(sectorId, threat);
   },
 
   onStartEndless() {
@@ -113,17 +130,14 @@ const ui = new UIManager({
   onRestartSector() {
     abandonRun();
     sound.playUI();
-    if (activeEndlessMode) {
-      startEndless();
-    } else {
-      startSector(activeSectorId);
-    }
+    if (activeMode === 'daily') startDaily();
+    else if (activeMode === 'endless') startEndless();
+    else startSector(activeSectorId, activeThreat);
   },
 
-  onNextSector() {
+  onNextFlight({ sectorId, threat }) {
     sound.playUI();
-    const next = Math.min(SECTORS.length, activeSectorId + 1);
-    startSector(next);
+    startSector(sectorId, threat);
   },
 
   onPauseToggle() {
@@ -135,6 +149,10 @@ const ui = new UIManager({
   onResume() {
     sound.playUI();
     engine.resume();
+  },
+
+  onPickModule(id) {
+    engine.pickModule(id);
   },
 
   onTriggerUlt() {
@@ -188,33 +206,41 @@ const engine = new GameEngine(canvas, sound, {
   },
   onPauseChange(paused) {
     ui.setPauseVisible(paused);
+    if (paused) ui.renderBuild('pause-build', engine.modules);
+  },
+  onDraft(options, owned) {
+    ui.showDraft(options, owned);
   },
   onWeaponUpgrade(info) {
     Telemetry.track('weapon_upgrade', info);
   },
   onBossReached(info) {
-    Telemetry.track(activeEndlessMode ? 'endless_boss' : 'boss_reached', info);
+    Telemetry.track(activeMode === 'sector' ? 'boss_reached' : 'endless_boss', info);
   },
   onVictory(result) {
-    const records = bankRun(result);
+    const { records, progress } = bankRun(result);
+    const threatBefore = unlockedThreat(saveData, result.sectorId);
     saveData.sectorBestRanks[result.sectorId] = bestRank(saveData.sectorBestRanks[result.sectorId], result.rank);
     if (!saveData.completedSectors.includes(result.sectorId)) {
       saveData.completedSectors.push(result.sectorId);
     }
+    saveData.sectorThreat[result.sectorId] = Math.max(saveData.sectorThreat[result.sectorId] || 0, result.threat);
+    const threatNow = unlockedThreat(saveData, result.sectorId);
+    if (threatNow > threatBefore) progress.unshift({ text: `${THREAT_NAMES[threatNow]} unlocked for this sector`, value: 'SECTOR MAP', done: true });
     if (result.sectorId >= saveData.highestUnlockedSector && result.sectorId < SECTORS.length) {
       saveData.highestUnlockedSector = result.sectorId + 1;
     }
     saveData.lastPlayedSector = Math.min(SECTORS.length, result.sectorId + 1);
     Storage.save(saveData);
     trackRun('sector_clear', result);
-    ui.showResult(true, result, { records, saveData });
+    ui.showResult(true, result, { records, progress, saveData });
   },
   onGameOver(result) {
-    const records = bankRun(result);
+    const { records, progress } = bankRun(result);
     if (!result.isEndless) saveData.lastPlayedSector = result.sectorId;
     Storage.save(saveData);
-    trackRun(result.isEndless ? 'endless_over' : 'game_over', result);
-    ui.showResult(false, result, { records, saveData });
+    trackRun(result.day ? 'daily_over' : result.isEndless ? 'endless_over' : 'game_over', result);
+    ui.showResult(false, result, { records, progress, saveData });
   }
 });
 
@@ -223,7 +249,7 @@ function bestRank(previous, next) {
   return previous && order.indexOf(previous) <= order.indexOf(next) ? previous : next;
 }
 
-/** Pays out a finished or interrupted run and reports which personal bests it beat. The caller saves. */
+/** Pays out a finished or interrupted run and reports the bests it beat and the contracts it moved. The caller saves. */
 function bankRun(result) {
   const records = [];
   const beat = (label, previous, value) => {
@@ -234,14 +260,36 @@ function bankRun(result) {
   saveData.hasPlayed = true;
   saveData.credits += result.credits;
   saveData.highScore = Math.max(saveData.highScore, result.score);
-  if (result.isEndless) {
+  const today = dailyState(saveData);
+  if (result.day) {
+    if (result.day === today.day) {
+      today.bestWave = Math.max(today.bestWave, result.waveReached);
+      today.bestScore = beat("TODAY'S BEST", today.bestScore, result.score);
+    }
+    fileDaily(result);
+  } else if (result.isEndless) {
     saveData.bestEndlessWave = beat('BEST WAVE', saveData.bestEndlessWave || 0, result.waveReached);
     saveData.bestEndlessScore = beat('BEST SCORE', saveData.bestEndlessScore || 0, result.score);
   } else {
     const best = saveData.sectorBestScores[result.sectorId] || 0;
     saveData.sectorBestScores[result.sectorId] = beat('SECTOR RECORD', best, result.score);
   }
-  return records;
+  const { moved, credits, allDone } = advanceContracts(today, result);
+  saveData.credits += credits;
+  const progress = moved.map(({ text, goal, reward, progress: count, done }) => ({
+    text, done, value: done ? `+${reward} CR` : `${count} / ${goal}`
+  }));
+  if (allDone) progress.push({ text: 'All contracts complete', value: `+${ALL_CONTRACTS_BONUS} CR`, done: true });
+  return { records, progress };
+}
+
+/** Scores file themselves; the standing arrives a moment later and is simply left out when offline. */
+async function fileDaily({ day, score, waveReached, kills }) {
+  const standing = await Telemetry.submitDaily({ day, score, wave: waveReached, kills });
+  if (!standing || dailyState(saveData).day !== day) return;
+  saveData.daily.standing = standing;
+  Storage.save(saveData);
+  ui.setDailyStanding(standingText(standing));
 }
 
 function trackRun(eventType, result) {
@@ -252,14 +300,16 @@ function trackRun(eventType, result) {
     score: result.score,
     kills: result.kills,
     rank: result.rank,
-    duration: result.duration
+    duration: result.duration,
+    threat: result.threat || 0,
+    modules: Object.keys(result.modules || {}).join(' ')
   });
 }
 
 function bankAbandoned(result) {
   bankRun(result);
   Storage.save(saveData);
-  trackRun(result.isEndless ? 'endless_abandon' : 'run_abandon', result);
+  trackRun(result.day ? 'daily_abandon' : result.isEndless ? 'endless_abandon' : 'run_abandon', result);
 }
 
 /** Leaving a run early still pays what a defeat would have paid. */
@@ -282,6 +332,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  const slot = /^(?:Digit|Numpad)([123])$/.exec(e.code);
+  if (slot && !e.repeat && ui.isDraftOpen()) ui.pickDraft(slot[1] - 1);
   if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && ui.isResultOpen()) ui.handlers.onRestartSector();
 });
 
@@ -302,9 +354,10 @@ function toggleCombatCamera() {
   Storage.save(saveData);
 }
 
-function startSector(sectorId) {
-  activeEndlessMode = false;
+function startSector(sectorId, threat = 0) {
+  activeMode = 'sector';
   activeSectorId = sectorId;
+  activeThreat = threat;
   saveData.hasPlayed = true;
   saveData.lastPlayedSector = sectorId;
   Storage.save(saveData);
@@ -312,20 +365,40 @@ function startSector(sectorId) {
   ui.setPauseVisible(false);
   ui.clearFloats();
   ui.showScreen('hud');
-  engine.startSector(sectorId, saveData, { cinematicEnvironment });
+  engine.startSector(sectorId, saveData, { cinematicEnvironment, threat });
   Telemetry.track('game_start', {
     shipId: saveData.selectedShipId,
-    sectorId
+    sectorId,
+    threat
   });
   ui.showBanner(
     `SECTOR ${String(sectorId).padStart(2, '0')} — ${engine.currentSector.name}`,
-    engine.currentSector.subtitle,
+    threat > 0 ? `${THREAT_NAMES[threat]} // ${engine.currentSector.boss.name} AWAITS` : engine.currentSector.subtitle,
     'upgrade'
   );
 }
 
+/** Today's shared run: fixed ship, fixed upgrades, same waves for every pilot. The save itself is untouched. */
+function startDaily() {
+  const daily = dailyRun(dayKey());
+  activeMode = 'daily';
+  saveData.hasPlayed = true;
+  Storage.save(saveData);
+
+  ui.setPauseVisible(false);
+  ui.clearFloats();
+  ui.showScreen('hud');
+  engine.startEndless({
+    ...saveData,
+    selectedShipId: daily.shipId,
+    upgrades: Object.fromEntries(HANGAR_UPGRADES.map(({ id }) => [id, DAILY_UPGRADE_LEVEL]))
+  }, { daily });
+  Telemetry.track('daily_start', { shipId: daily.shipId, sectorId: 1 });
+  ui.showBanner('DAILY RUN', 'SAME SHIP, SAME WAVES, EVERY PILOT', 'boss');
+}
+
 function startEndless() {
-  activeEndlessMode = true;
+  activeMode = 'endless';
   saveData.hasPlayed = true;
   Storage.save(saveData);
 
